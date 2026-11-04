@@ -13,7 +13,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import column_index_from_string as ci, get_column_letter as gl
 
 # ───────── 共通部品 ─────────
-GRADER_VERSION = "2026-10-18b"                  # 判定ルールを直したら、ここを新しい日付にする(結果のExcelの「集計」シートにも出る)
+GRADER_VERSION = "2026-11-05b"                  # 判定ルールを直したら、ここを新しい日付にする(結果のExcelの「集計」シートにも出る)
 FINAL = "最終評価(修正可)"
 COMMENT_COL = "学生向けコメント(修正可)"
 DEFAULT_POINTS = {"S": 4, "A": 3, "B": 2, "C": 1, "D": 0}   # Canvas点数。「Canvas対応表」シートで変更できる
@@ -51,11 +51,12 @@ def is_late(p):
     return bool(re.search(r"(?i)(?:^|_)late(?:_|$)", p.stem)) or any("遅延" in part for part in p.parts[:-1])
 
 GRADES_SD = ["S", "A", "B", "C", "D"]
+LATE_DOWN = ["S", "A", "B"]                     # 遅延で1段階下げる評価(C・Dはそのまま。遅延でも、きちんとした解答ならCより下げない)
 LABELS_LATE = "提出期限後の提出(評価を1段階下げた)"
 
 def apply_file_late(p, g, iss):
-    """遅延の提出なら、評価を1段階下げ(Dはそのまま)、コメントに注記を足す。(評価, コード, 遅延か)"""
-    if not is_late(p) or g not in GRADES_SD: return g, iss, False
+    """遅延の提出なら、評価を1段階下げ(C・Dはそのまま)、コメントに注記を足す。(評価, コード, 遅延か)"""
+    if not is_late(p) or g not in LATE_DOWN: return g, iss, False
     g2 = GRADES_SD[min(GRADES_SD.index(g) + 1, 4)]
     return g2, iss + ([f"LATE@{g}→{g2}"] if g2 != g else []), True
 
@@ -123,9 +124,9 @@ def judge_essay(text, chapter):                 # ローカルLLM(MLX)に差し�
 LABELS.update({
  "C1_NO_TABLE": "構成比の表が見つからない/未完成", "C1_HARDCODED": "数式を使わず数値を入力している",
  "C1_NO_ABS_REF": "絶対セル参照を使っていない", "C1_PARTIAL_ABS_REF": "一部の行で絶対セル参照が使われていない(注意のみ・減点なし)", "C1_WRONG_ABS_REF": "絶対セル参照の付け方が誤り($B$4型など)",
- "C1_WRONG_VALUE": "構成比の値/式が誤り(絶対参照以外)", "C1_WRONG_NUM": "分子のセル参照が誤り(行のずれなど)", "C1_SUM_TRAP": "雇用者と内訳を合計している(ひっかけ)",
+ "C1_WRONG_VALUE": "構成比の値/式が誤り(絶対参照以外)", "C1_WRONG_NUM": "分子のセル参照が誤り(行のずれなど)", "C1_REL_COPY": "分母を相対参照のままコピーし、分母がずれている", "C1_MOSTLY_WRONG": "構成比の大半が誤り(計算の理解が不十分→D)", "C1_MISSING_ROW": "表に不足している行がある", "C1_SUM_TRAP": "雇用者と内訳を合計している(ひっかけ)",
  "C1_INCOMPLETE": "表に不足している行・空欄がある", "C1_FMT": "表示形式が適切でない(パーセントスタイル、または小数点第1位までの数値)", "C1_NO_UNIT": "「単位」の記載がない(注意のみ)", "C1_NO_TITLE": "表のタイトルがない(注意のみ)", "C1_NO_HEADER": "表頭(年)が不足している(注意のみ)", "C1_NO_SIDEHEAD": "表側(項目名)が入力されていない行がある(注意のみ)",
- "C1_SRC_MODIFIED": "元データを書き換えている", "C1_NO_ESSAY": "考察がない", "C1_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)", "C1_SHORT_ESSAY": "考察が短い(注意のみ・減点なし)", "C1_TERM": "用語の使い分けを要確認(割合に増加/減少)",
+ "C1_SRC_MODIFIED": "元データを書き換えている", "C1_NO_ESSAY": "考察がない", "C1_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)", "C1_SHORT_ESSAY": "考察が短い(注意のみ・減点なし)", "C1_SHORT_ESSAY_B": "考察が短い(注意のみ・減点なし)", "C1_SHORT_ESSAY_C": "考察が短い(注意のみ・減点なし)", "C1_TERM": "用語の使い分けを要確認(割合に増加/減少)",
  "C1_MULTI_SHEET": "シートが複数ある", "C1_EMPTY_REF": "元データのない行(空のセル)を参照して、0%などになっている行がある(注意のみ)", "C1_PARTIAL_HARD": "100%の行(雇用者)を数式でなく手入力している(注意のみ・採点には影響しない)"})
 COMMENTS.update({
  "C1_NO_TABLE": "構成比の表が見つかりませんでした。「被雇用者の雇用形態別構成比」の表を作成してください。",
@@ -135,9 +136,12 @@ COMMENTS.update({
  "C1_PARTIAL_ABS_REF": "一部の行で絶対参照が使われていません。分母を B$4 のように行固定にして、全ての行で同じ式をコピーできるようにしましょう。",
  "C1_WRONG_ABS_REF": "絶対参照の付け方が違うため、一部のセルで構成比が正しく計算されていません。分母は「同じ年(列)の雇用者数」なので、行だけを固定します(B$4)。",
  "C1_WRONG_NUM": "分子のセルがずれているため、構成比が正しく計算されていません。分子は同じ行の項目の人数です(例: 正規の職員・従業員の行なら B5)。100%の行も確認しましょう。",
+ "C1_REL_COPY": "分母が相対参照のままコピーされているため、分母のセルが B4→B5→B6… とずれて、構成比が正しく計算されていません。分母を B$4 のように行を固定した絶対参照にしてから、式をコピーしましょう。",
+ "C1_MOSTLY_WRONG": "構成比の大半が正しく計算されていません。構成比の求め方(各雇用形態の人数÷同じ年の雇用者数)を確認して、再提出してください。",
+ "C1_MISSING_ROW": "表に{items}の行がありません。元の表と同じ項目を、すべて入力しましょう。",
  "C1_WRONG_VALUE": "構成比の式を確認してください。分子は各雇用形態の人数、分母は同じ年の「雇用者(役員を除く)」です。",
  "C1_SUM_TRAP": "「雇用者(役員を除く)」は全体で、他の項目はその内訳です。内訳と足し合わせないよう注意しましょう。",
- "C1_INCOMPLETE": "表に不足している行や空欄があります。元の表と同じ項目を、すべて入力しましょう。",
+ "C1_INCOMPLETE": "表に空欄があります。すべての項目・年について計算しましょう。",
  "C1_NO_UNIT": "表に「単位:%」(または単位の記載)がありません。",
  "C1_NO_TITLE": "表にタイトル(「被雇用者の雇用形態別構成比」など)を入力しましょう。",
  "C1_EMPTY_REF": "元データにない行を参照していて、構成比が0%などになっている行があります。不要な行は削除しましょう。",
@@ -148,6 +152,8 @@ COMMENTS.update({
  "C1_NO_ESSAY": "考察が書かれていません。計算結果から読み取れる近年の雇用形態の変化を、テキストボックスにまとめましょう。",
  "C1_ESSAY_IN_CELL": "考察はセルではなく、テキストボックスに書きましょう(今回はセルの文章を考察として評価しています)。",
  "C1_SHORT_ESSAY": "考察をもう少し詳しく書いてみましょう。正規・非正規の全体の動きに加えて、内訳(パート、アルバイトなど)の変化にも触れると、さらに良い考察になります。",
+ "C1_SHORT_ESSAY_B": "考察をもう少し詳しく書いてみましょう。個々の雇用形態の増減を並べるだけでなく、非正規雇用全体の割合がどう変わったか、どの雇用形態の変化が大きいかにも触れると、さらに良い考察になります。",
+ "C1_SHORT_ESSAY_C": "考察をもう少し詳しく書いてみましょう。変化の大きさ(何ポイント上昇・低下したか)や、変化が大きかった時期にも触れると、さらに良い考察になります。",
  "C1_TERM": "割合の変化には「上昇・低下」、人数の変化には「増加・減少」を使い分けましょう。",
  "C1_MULTI_SHEET": "提出するシートは、課題のシート1枚だけにしましょう。"})
 PAT1 = re.compile(r'^=\s*(\$?)([A-Z]{1,2})(\$?)(\d+)\s*/\s*(\$?)([A-Z]{1,2})(\$?)(\d+)\s*$')
@@ -156,9 +162,12 @@ COLS1, SRC_ROWS1, MIN_ESSAY1 = range(2, 25), range(4, 11), 100      # 元デー�
 MIN_ESSAY_NONE = 10          # これ未満は「考察なし」、MIN_ESSAY1未満は「考察が短い」(改行・空白は数えない)
 SHORT_ESSAY_PENALTY = False   # 課題1では、短い考察は減点しない(Sのまま、詳しく書くよう促すコメントだけ付ける)
 HAND_TYPED_MAX = 0            # 表の中の手入力の数値(数式でないセル)がこの個数を超えると「式なし」=D。授業の方針は「手入力はD」なので0。ただし100%の行(雇用者)だけの手入力は許容し、注意のみ
+MOSTLY_WRONG_RATIO = 0.5    # 計算結果が違うセルがこの割合を超えると「理解不足」=D(期限内の提出でも。2026年度の課題2以降から適用)
 VALUE_NG_RATIO = 0.05         # 数式セルのうち、計算結果が違うセルの割合がこれを超えると「値誤り」(0.05=約1行でも誤りがあれば。1行までなら許容する場合は0.13程度)
 ABS_OK_RATIO = 0.75          # 数式セルのうち、これ以上で絶対参照を使っていれば「使用」とみなす(全部でなければ注意のみ・減点なし)
 CHECK_FMT = True             # 表示形式: パーセントスタイル、または小数点第1位までの数値ならOK(違っても減点せず注意のみ)
+DETAIL_WORDS1 = r"パート|アルバイト|派遣|契約|嘱託"   # 考察で内訳に触れているかの目安
+ROWFULL1 = ["雇用者(役員を除く)", "正規の職員・従業員", "パート", "アルバイト", "労働者派遣事業所の派遣社員", "契約社員・嘱託", "その他"]
 ROWNAMES1 = ["雇用者(100%)", "正規", "パート", "アルバイト", "派遣", "契約・嘱託", "その他"]
 
 def val_ok(vv, exp):
@@ -188,6 +197,8 @@ def classify1(cell, c, src_row, vv=None, exp=None):
             k = "ok_abs" if (d2 and not d1) else "ok_rel"
         elif not num_ok and not (int(nr) == src_row and n1):     # 分子が別の行・別の列(行のずれなど)。$B5 のような列固定は絶対参照の誤りとして扱う
             k = "wrong_num_abs" if (not den_ok and d1) else "wrong_num"
+        elif not (d1 or d2) and ci(dc) == c and 5 <= int(dr) <= int(nr):    # =B6/B5 のように、分母を相対参照のままコピーして分母がずれた
+            k = "rel_copy"
         else:
             k = "wrong_abs" if (d1 or d2) else "wrong"
     ok = val_ok(vv, exp)                          # 計算済みの値があれば、実際の計算結果も照合する
@@ -237,7 +248,13 @@ def table_rows(ws, h):
     for k in range(10):
         r = h + 1 + k
         if all(ws.cell(r, c).value is None for c in range(1, 25)): break
-        src = src_labels.get(resolve_label(ws, ws.cell(r, 1)))
+        lab = resolve_label(ws, ws.cell(r, 1))
+        src = src_labels.get(lab)
+        if src is None and len(lab) >= 4:              # 項目名の誤字・省略(「労働派遣事業所の派遣社」など): 先頭が一致する項目
+            src = next((v for t, v in src_labels.items() if t and (t.startswith(lab[:4]) or lab.startswith(t[:4]))), None)
+        if src is None or src in used:                 # 式の分子の行(=B8/… なら8行目)から推定する
+            m = next((re.match(r"=\s*\$?[A-Z]{1,2}\$?(\d+)", str(ws.cell(r, c).value or "")) for c in COLS1 if str(ws.cell(r, c).value or "").startswith("=")), None)
+            src = int(m.group(1)) if m and int(m.group(1)) in SRC_ROWS1 and int(m.group(1)) not in used else None
         if src is None or src in used: src = 4 + k
         if src not in SRC_ROWS1 or src in used: continue
         used.add(src); out.append((r, src))
@@ -246,6 +263,7 @@ def table_rows(ws, h):
 def grade1(calc, abs_, essay):                  # 「採点区分(案)」シートの対応表
     if calc == "表なし": return "評価外"
     if calc == "式なし": return "D"
+    if calc == "理解不足": return "D"
     if calc == "値誤り": return "D" if essay == "なし" else "C"
     if abs_ == "使用": return {"妥当": "S", "不十分": "A", "なし": "B"}[essay]
     return {"妥当": "A", "不十分": "B", "なし": "C"}[essay]
@@ -259,11 +277,14 @@ def check1(path, ref):
     h = find_header(ws)                             # タイトルの表記ゆれに左右されないよう、表頭の行から表を見つける
     essay_text = textboxes(path)
     in_cell = cell_essay(ws, h)
-    if len(norm_label(in_cell)) >= MIN_ESSAY_NONE and len(norm_label(essay_text)) < MIN_ESSAY1:   # テキストボックスに十分な考察がなく、セルに文章がある → セルの文章も考察として扱う
+    n_tb, n_cell = len(norm_label(essay_text)), len(norm_label(in_cell))
+    if n_cell >= MIN_ESSAY_NONE and (n_tb < MIN_ESSAY_NONE or (n_tb < MIN_ESSAY1 and n_cell > n_tb)):   # テキストボックスに考察がない(またはセルの文章のほうが長い) → セルの文章も考察として扱う
         essay_text = (essay_text + "\n" + in_cell).strip(); iss.append("C1_ESSAY_IN_CELL")
     n_es = len(norm_label(essay_text))
     if n_es < MIN_ESSAY_NONE: essay = "なし"; iss.append("C1_NO_ESSAY")
-    elif n_es < MIN_ESSAY1: essay = "不十分" if SHORT_ESSAY_PENALTY else "妥当"; iss.append("C1_SHORT_ESSAY")
+    elif n_es < MIN_ESSAY1:
+        essay = "不十分" if SHORT_ESSAY_PENALTY else "妥当"
+        iss.append("C1_SHORT_ESSAY" if not re.search(DETAIL_WORDS1, essay_text) else "C1_SHORT_ESSAY_B" if "非正規" not in essay_text else "C1_SHORT_ESSAY_C")
     else: essay = judge_essay(essay_text, 1) or "妥当"
     if h is None:
         return "評価外", iss + ["C1_NO_TABLE"], {}
@@ -292,18 +313,22 @@ def check1(path, ref):
     total = len(SRC_ROWS1) * len(COLS1)
     if (total - cnt["empty"]) / total < 0.2:        # 表の2割未満しか埋まっていなければ「表なし」扱い
         return "評価外", iss + ["C1_NO_TABLE"], dict(cnt)
-    if cnt["empty"]: iss.append("C1_INCOMPLETE")
+    if missing: iss.append("C1_MISSING_ROW@" + ",".join("「" + ROWFULL1[k - 4] + "」" for k in missing))
+    if cnt["empty"] > len(missing) * len(COLS1): iss.append("C1_INCOMPLETE")
     filled = total - cnt["empty"]
     handtyped = cnt["hard"] + cnt["hard_wrong"]
-    fcells = sum(cnt[k] for k in ("ok_abs", "ok_rel", "ok_val", "ok_valabs", "emptyref_abs", "emptyref_rel", "badval_abs", "badval_rel", "wrong", "wrong_abs", "wrong_num", "wrong_num_abs", "other"))   # 数式が入っているセル
-    bad = cnt["wrong"] + cnt["wrong_abs"] + cnt["wrong_num"] + cnt["wrong_num_abs"] + cnt["other"] + cnt["hard_wrong"] + cnt["wrong100"] + cnt["badval_abs"] + cnt["badval_rel"]
+    fcells = sum(cnt[k] for k in ("ok_abs", "ok_rel", "ok_val", "ok_valabs", "emptyref_abs", "emptyref_rel", "badval_abs", "badval_rel", "wrong", "wrong_abs", "wrong_num", "wrong_num_abs", "rel_copy", "other"))   # 数式が入っているセル
+    bad = cnt["wrong"] + cnt["wrong_abs"] + cnt["wrong_num"] + cnt["wrong_num_abs"] + cnt["rel_copy"] + cnt["other"] + cnt["hard_wrong"] + cnt["wrong100"] + cnt["badval_abs"] + cnt["badval_rel"]
     if handtyped > HAND_TYPED_MAX or handtyped / filled > 0.5:
         calc, abs_ = "式なし", "-"; iss.append("C1_HARDCODED")
     else:
-        calc = "値誤り" if bad / max(fcells + cnt["hard_wrong"] + cnt["wrong100"], 1) > VALUE_NG_RATIO else "正"
+        bad_ratio = bad / max(fcells + cnt["hard_wrong"] + cnt["wrong100"], 1)
+        calc = "理解不足" if bad_ratio > MOSTLY_WRONG_RATIO else "値誤り" if bad_ratio > VALUE_NG_RATIO else "正"
+        if calc == "理解不足": iss.append("C1_MOSTLY_WRONG")
         abs_ratio = (cnt["ok_abs"] + cnt["ok_valabs"] + cnt["badval_abs"] + cnt["emptyref_abs"]) / max(fcells, 1)
         abs_ = "使用" if abs_ratio >= ABS_OK_RATIO else "不使用"
         if cnt["wrong_abs"] + cnt["wrong_num_abs"]: iss.append("C1_WRONG_ABS_REF")
+        elif cnt["rel_copy"]: iss.append("C1_REL_COPY")          # 分母のずれ(絶対参照を使わずにコピー)は、この指摘にまとめる
         elif abs_ == "不使用": iss.append("C1_NO_ABS_REF")
         elif abs_ratio < 0.999: iss.append("C1_PARTIAL_ABS_REF")     # ほとんどで使っている → 注意のみ
         if cnt["wrong_num"] + cnt["wrong_num_abs"]: iss.append("C1_WRONG_NUM")
@@ -615,9 +640,9 @@ def late_note(sub):
     except Exception: return ""
 
 def apply_late(g, comment, sub, use_late=True):
-    """遅延の提出は、評価を1段階下げ、その旨をコメントの最後に足す(Dはそのまま)。(評価, コメント, 下げたか)"""
+    """遅延の提出は、評価を1段階下げ、その旨をコメントの最後に足す(C・Dはそのまま)。(評価, コメント, 下げたか)"""
     due = late_note(sub) if use_late else None
-    if due is None or g not in GRADE_ORDER[:-1]: return g, comment, False
+    if due is None or g not in LATE_DOWN: return g, comment, False
     g2 = GRADE_ORDER[GRADE_ORDER.index(g) + 1]
     note = f"※提出期限{f'({due})' if due else ''}を過ぎてから提出されたため、評価を1段階下げています({g}→{g2})。"
     return g2, (comment + "\n" + note).strip(), True

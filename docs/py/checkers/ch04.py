@@ -6,6 +6,7 @@ grader.py と同じフォルダの checkers/ に置くと読み込まれる(Web�
 - 相関係数: 3つの年について、関数(CORREL または PEARSON)で正しく計算しているか
 - 考察: 字数と語句。「労働力率を上げれば出生率が上がる」のような因果関係の読み方をしていれば「不十分」(要確認)
 評価: できていない項目が 0→S、1→A、2→C、3→D。「不十分」が1つでもあれば1段階下げる(下限D)。
+ただし、関数で計算した相関係数がすべて誤りなら、計算が理解できていないので、ほかの項目にかかわらずD(再提出)。
 """
 import math
 import re
@@ -31,6 +32,7 @@ def register(api):
         "C4_NO_CORR": "相関係数が計算されていない",
         "C4_CORR_HARD": "相関係数を関数でなく数値で入力している",
         "C4_CORR_WRONG": "相関係数の値が誤り(範囲の指定など)",
+        "C4_MOSTLY_WRONG": "相関係数がすべて誤り(計算の理解が不十分→D)",
         "C4_CORR_FEW": "相関係数が3つの年すべてで計算されていない",
         "C4_NO_ESSAY": "考察がない",
         "C4_SHORT_ESSAY": "考察が短い",
@@ -47,6 +49,7 @@ def register(api):
         "C4_SCALE": "3つの散布図で、{items}の目盛りの最大値をそろえましょう(横軸は90、縦軸は5.0)。そろえないと、年ごとの変化を正しく比較できません。",
         "C4_NO_CORR": "相関係数が見つかりませんでした。CORREL関数で、年ごとの相関係数を計算しましょう。",
         "C4_CORR_HARD": "相関係数が数値で入力されています。CORREL関数を使って計算しましょう。",
+        "C4_MOSTLY_WRONG": "相関係数が正しく計算されていません。CORREL関数の使い方(同じ年の女性労働力率と合計特殊出生率の2つの範囲を指定する)を確認して、再提出してください。",
         "C4_CORR_WRONG": "{items}の相関係数が正しくありません。CORREL関数の2つの範囲(同じ年の女性労働力率と合計特殊出生率)を確認しましょう。",
         "C4_CORR_FEW": "{items}の相関係数が見つかりませんでした。3つの年すべてについて計算しましょう。",
         "C4_NO_ESSAY": "考察が書かれていません。散布図と相関係数から読み取れることを、テキストボックスにまとめましょう。",
@@ -163,7 +166,8 @@ def register(api):
         elif len(ok) == 3: corr = "OK"
         else:
             corr = "HALF" if ok else "NG"
-            if wrong: iss.append("C4_CORR_WRONG@" + ",".join(missing))
+            if wrong and not ok: iss.append("C4_MOSTLY_WRONG")
+            elif wrong: iss.append("C4_CORR_WRONG@" + ",".join(missing))
             else: iss.append("C4_CORR_FEW@" + ",".join(missing))
         # ── 考察
         text, in_cell = essay_of(path, ws)
@@ -182,4 +186,4 @@ def register(api):
         st = [chart, corr, essay]
         i = {0: 0, 1: 1, 2: 3, 3: 4}[st.count("NG")] + (1 if "HALF" in st else 0)
         J = {"OK": "できている", "HALF": "不十分", "NG": "できていない"}
-        return ORDER[min(i, 4)], iss, {"散布図": J[chart], "相関係数": J[corr], "考察": J[essay], "考察文字数": n}
+        return ("D" if "C4_MOSTLY_WRONG" in iss else ORDER[min(i, 4)]), iss, {"散布図": J[chart], "相関係数": J[corr], "考察": J[essay], "考察文字数": n}

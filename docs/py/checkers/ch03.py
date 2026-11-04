@@ -6,6 +6,7 @@ grader.py と同じフォルダの checkers/ に置くと読み込まれる(Web�
 - グラフ: 輸出・輸入の寄与度のグラフ(内訳は積み上げ縦棒、総額は折れ線、横軸のラベルは「下端/左端」、凡例は右)
 - 考察: 字数と語句(輸出・輸入の両方、寄与度・寄与率への言及、具体的な品目名)
 評価: できていない項目が 0→S、1→A、2→C、3→D。「不十分」が1つでもあれば1段階下げる(下限D)。
+ただし、作成した表の計算結果の大半(5割超)が誤りなら、計算が理解できていないので、ほかの項目にかかわらずD(再提出)。
 """
 import re
 import zipfile
@@ -28,6 +29,7 @@ def register(api):
         "C3_NO_TABLE": "寄与度・寄与率の表が見つからない",
         "C3_WRONG": "寄与度・寄与率の計算結果に誤りがある",
         "C3_MISSING": "寄与度・寄与率の表が不足している",
+        "C3_MOSTLY_WRONG": "寄与度・寄与率の大半が誤り(計算の理解が不十分→D)",
         "C3_NO_ABS": "絶対参照を使っていない(注意のみ)",
         "C3_NO_CHART": "寄与度のグラフがない",
         "C3_ONE_CHART": "寄与度のグラフが1つしかない",
@@ -47,6 +49,7 @@ def register(api):
         "C3_HARDCODED": "寄与度・寄与率が数値で入力されています。セル参照を使った数式で計算しましょう。",
         "C3_NO_TABLE": "寄与度・寄与率の表が見つかりませんでした。輸出・輸入それぞれの寄与度と寄与率の表を作成しましょう。",
         "C3_WRONG": "{items}の計算結果が正しくない箇所があります。寄与度は「(今年の値−前年の値)÷前年の総額×100」、寄与率は「(今年の値−前年の値)÷(今年の総額−前年の総額)×100」です。",
+        "C3_MOSTLY_WRONG": "寄与度・寄与率の大半が正しく計算されていません。寄与度と寄与率の求め方を確認して、再提出してください。",
         "C3_MISSING": "{items}の表が見つかりませんでした。輸出・輸入それぞれについて、寄与度と寄与率の両方を計算しましょう。",
         "C3_NO_ABS": "総額の行を B$13 のように行を固定した絶対参照にすると、1つの式をコピーするだけで表全体を計算できます。",
         "C3_NO_CHART": "寄与度のグラフがありません。輸出・輸入それぞれの寄与度を、グラフにしましょう。",
@@ -182,13 +185,16 @@ def register(api):
                     cnt["abs"] += "$" in cell.value
         total = len(TABLES) * 11 * 16
         missing = [TABLES[t] for t in TABLES if t not in found]
+        mostly_wrong = False
         if cnt["hard"]: calc = "NG"; iss.append("C3_HARDCODED")
         elif not found: calc = "NG"; iss.append("C3_NO_TABLE")
         else:
             ratio = cnt["ok"] / total
             calc = "OK" if ratio >= CALC_OK else "HALF" if ratio >= CALC_HALF else "NG"
             w = [TABLES[t] for t in TABLES if cnt[f"wrong_{t}"]]
-            if w: iss.append("C3_WRONG@" + ",".join(w))
+            mostly_wrong = cnt["wrong"] / max(cnt["ok"] + cnt["wrong"], 1) > 0.5     # 作成した表の大半が誤り → 理解不足
+            if mostly_wrong: iss.append("C3_MOSTLY_WRONG")
+            elif w: iss.append("C3_WRONG@" + ",".join(w))
             if missing: iss.append("C3_MISSING@" + ",".join(missing))
             if cnt["ok"] + cnt["wrong"] and cnt["abs"] / (cnt["ok"] + cnt["wrong"]) < 0.5: iss.append("C3_NO_ABS")
         # ── グラフ
@@ -237,7 +243,7 @@ def register(api):
         st = [calc, chart, essay]
         ng = st.count("NG")
         i = {0: 0, 1: 1, 2: 3, 3: 4}[ng] + (1 if "HALF" in st else 0)
-        grade = ORDER[min(i, 4)]
+        grade = "D" if mostly_wrong else ORDER[min(i, 4)]
         J = {"OK": "できている", "HALF": "不十分", "NG": "できていない"}
         det = {"計算": J[calc], "グラフ": J[chart], "考察": J[essay], "考察文字数": n} | {f"n_{k}": v for k, v in cnt.items() if not k.startswith("wrong_")}
         return grade, iss, det

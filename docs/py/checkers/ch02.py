@@ -19,6 +19,7 @@ FUNC = {"avg": r"AVERAGE\(", "med": r"MEDIAN\(", "rng": r"MAX\(.*MIN\(", "sd": r
 MIN_ESSAY, MIN_ESSAY_NONE = 100, 10
 ESSAY_DEDUCT = 50          # 考察がこの字数未満(明らかに短い)のときだけ減点する。それ以外の考察の不足(語句など)はコメントのみ
 NEED_ITEMS = 2                    # 考察で触れてほしい費目の数
+MOSTLY_WRONG = 0.5                # 計算結果が違うセルがこの割合を超えると「理解不足」=D(再提出)
 HAND_TYPED_MAX = 0                # 手入力の数値がこの個数を超えると「式なし」=D(第1章と同じ方針)
 FMT_OK_RATIO = 0.9                # 書式が正しいセルがこの割合未満なら「書式が不十分」
 ITEM_WORDS = ["食料", "住居", "光熱", "水道", "家具", "家事", "被服", "履物", "医療", "交通", "通信", "教育", "教養", "娯楽", "その他"]
@@ -35,6 +36,7 @@ def register(api):
         "C2_NO_TABLE": "平均・中央値・標準偏差・変動係数の表が見つからない/未完成",
         "C2_HARDCODED": "関数・数式を使わず数値を入力している",
         "C2_WRONG_VALUE": "計算結果が誤り(関数の範囲の指定など)",
+        "C2_MOSTLY_WRONG": "計算結果の大半が誤り(計算の理解が不十分→D)",
         "C2_WRONG_CV": "変動係数の式が誤り",
         "C2_WRONG_FUNC": "使っている関数が違う",
         "C2_STDEV_P": "標準偏差に STDEV.P(母集団)を使っている",
@@ -57,6 +59,7 @@ def register(api):
         "C2_NO_TABLE": "平均・中央値・標準偏差・変動係数の表が見つかりませんでした。",
         "C2_HARDCODED": "数値が手入力されています。AVERAGE、MEDIAN、STDEV.S などの関数を使って計算しましょう。",
         "C2_WRONG_VALUE": "{items}の計算結果が正しくない箇所があります。関数の範囲(例: B5:F5)を確認しましょう。",
+        "C2_MOSTLY_WRONG": "計算結果の大半が正しくありません。平均・中央値・範囲・標準偏差・変動係数の求め方を確認して、再提出してください。",
         "C2_WRONG_FUNC": "{items}の関数が違うため、正しく計算されていません。平均はAVERAGE、中央値はMEDIAN、範囲はMAX−MIN、標準偏差はSTDEV.Sで求めます。",
         "C2_WRONG_CV": "変動係数の計算結果が正しくない箇所があります。変動係数は「標準偏差÷平均」で求めます。",
         "C2_STDEV_P": "標準偏差は STDEV.P ではなく STDEV.S を使いましょう(このデータは標本として扱います)。",
@@ -233,7 +236,8 @@ def register(api):
         if cnt["hard"] > HAND_TYPED_MAX:
             calc = "式なし"; iss.append("C2_HARDCODED")
         elif (cnt["wrong"] + cnt["empty"]) / total > 0.05:
-            calc = "値誤り"
+            calc = "理解不足" if cnt["wrong"] / max(total - cnt["empty"], 1) > MOSTLY_WRONG else "値誤り"
+            if calc == "理解不足": iss.append("C2_MOSTLY_WRONG")
             wf = [NAME[k] for k in cols if wrong_at["func_" + k]]
             w = [NAME[k] for k in cols if wrong_at[k] and k != "cv" and not wrong_at["func_" + k]]
             if wf: iss.append("C2_WRONG_FUNC@" + ",".join(wf))
@@ -254,11 +258,11 @@ def register(api):
         fmt = not (bc or bd)
         ESSAY = ("C2_NO_ESSAY", "C2_SHORT_ESSAY", "C2_ESSAY_NO_CV", "C2_ESSAY_FEW_ITEMS", "C2_ESSAY_IN_CELL")
         iss = [c for c in iss if not c.startswith(ESSAY)] + [c for c in iss if c.startswith(ESSAY)]     # コメントは計算・書式が先、考察が後
-        # S〜D: 手入力→D。計算結果の誤り(関数の範囲の誤りなど)→B(考察なしはC)。考察なし→B。
+        # S〜D: 手入力→D。計算結果の大半(5割超)が誤り→D(再提出)。計算結果の誤り(関数の範囲の誤りなど)→B(考察なしはC)。考察なし→B。
         # それ以外はSとし、軽い不足(STDEV.P、関数を使わない計算、書式、範囲なし、考察が明らかに短い)が1つでもあればA。
         # 考察の語句の不足(変動係数・費目に触れていない等)は、AI判定ではないのでコメントのみで減点しない
         minor = cnt["stdev_p"] or cnt["not_func"] or not fmt or "rng" not in cols or (essay != "なし" and n < ESSAY_DEDUCT)
-        if calc == "式なし": grade = "D"
+        if calc in ("式なし", "理解不足"): grade = "D"
         elif calc == "値誤り": grade = "C" if essay == "なし" else "B"
         elif essay == "なし": grade = "B"
         else: grade = "A" if minor else "S"
