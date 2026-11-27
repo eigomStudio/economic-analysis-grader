@@ -51,7 +51,7 @@ function guessChapter(files) {               // ファイル名・フォルダ�
     if (m) cnt[m[1]] = (cnt[m[1]] || 0) + 1;
   }
   const best = Object.entries(cnt).sort((a, b) => b[1] - a[1])[0];
-  return best ? best[0] : "";
+  return best && best[1] >= files.length / 2 ? best[0] : "";     // 半数以上のファイルに章が書かれているときだけ(1人だけ別の課題のファイルを出した場合などに誤らない)
 }
 
 function updateSelection() {
@@ -59,7 +59,7 @@ function updateSelection() {
   $("selected").textContent = n ? `${n} 個のファイル(.xlsx / .zip)を選択中` : "ファイルが選ばれていません";
   const ch = guessChapter(files);
   if (ch) { $("chapter").value = ch; $("chapter-box").hidden = false; $("chapter-note").textContent = "(ファイル名・フォルダ名から読み取りました)"; }
-  else { $("chapter-note").textContent = ""; }
+  else { $("chapter").value = ""; $("chapter-box").hidden = true; $("chapter-note").textContent = ""; }   // 前回の章番号が残らないようにする(ファイル名から分からなければ、採点するときに尋ねる)
 }
 $("folder").addEventListener("change", updateSelection);
 $("files").addEventListener("change", updateSelection);

@@ -101,15 +101,15 @@ def run(in_dir, out_path, ref_path=None, chapter=None):
     refs = {}
     if ref_path:
         for n in g.CHECKERS: refs[n] = Path(ref_path)
+    rel = lambda p: p.relative_to(in_dir)
     if not chapter:
-        found = Counter(g.parse_name(p.stem)[2] or g.chapter_from_path(p.relative_to(in_dir)) for p in files)
-        found.pop(None, None)
-        chapter = found.most_common(1)[0][0] if found else None
+        chapter, _ = g.folder_chapter(files, rel)     # 章が書かれたファイルが半数以上なら、その章
         if not chapter and files:                    # ファイル名から章が分からない → 画面で章番号を尋ねる(採点はしない)
             return {"need_chapter": True, "count": len(files), "version": g.GRADER_VERSION}
     rows, log = [], []
     for p in files:
-        sid, name, ch, fn_ok = g.parse_name(p.stem, g.chapter_from_path(p.relative_to(in_dir)) or chapter)
+        sid, name, _, fn_ok = g.parse_name(p.stem)
+        ch, other = g.file_chapter(p, chapter, rel)
         base = {"学生番号": sid, "氏名": name, "課題": ch or "", "ファイル": p.name}
         if ch not in g.CHECKERS:
             rows.append(base | {"採点結果": "未対応", "できていない箇所": "", "できていない箇所コード": ""}); continue
@@ -118,6 +118,8 @@ def run(in_dir, out_path, ref_path=None, chapter=None):
         except Exception as e:
             grade, iss = "評価外", []; log.append(f"{p.name}: 読み込めませんでした({str(e)[:60]})")
         if not fn_ok: iss = iss + ["FILENAME"]
+        if other: iss = iss + [f"CHAPTER_MISMATCH@第{other}章"]
+        if g.made_by_script(p): iss = iss + ["MADE_BY_SCRIPT"]
         grade, iss, late = g.apply_file_late(p.relative_to(in_dir), grade, iss)   # ファイル名の「late」、フォルダ名の「遅延」 → 1段階下げる
         rows.append(base | {"採点結果": grade, "遅延": "あり" if late else "", "できていない箇所コード": ";".join(iss),
                             "できていない箇所": "、".join(g.label_of(c) for c in iss)})

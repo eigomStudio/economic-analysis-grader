@@ -13,7 +13,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.utils import column_index_from_string as ci, get_column_letter as gl
 
 # ───────── 共通部品 ─────────
-GRADER_VERSION = "2026-11-05b"                  # 判定ルールを直したら、ここを新しい日付にする(結果のExcelの「集計」シートにも出る)
+GRADER_VERSION = "2026-11-27b"                  # 判定ルールを直したら、ここを新しい日付にする(結果のExcelの「集計」シートにも出る)
 FINAL = "最終評価(修正可)"
 COMMENT_COL = "学生向けコメント(修正可)"
 DEFAULT_POINTS = {"S": 4, "A": 3, "B": 2, "C": 1, "D": 0}   # Canvas点数。「Canvas対応表」シートで変更できる
@@ -44,6 +44,31 @@ def chapter_from_path(p):
         ch = parse_name(part)[2]
         if ch: return ch
     return None
+
+def folder_chapter(files, rel=lambda p: p):
+    """フォルダ全体の章。ファイル名・フォルダ名に章が書かれたファイルが半数以上あれば、その最頻値。(章 または None, 推定値)
+    1人だけ「課題4」のファイルを出した、のようなときに、フォルダ全体を第4章と誤って判断しないよう、半数に満たなければ None(尋ねる)。"""
+    found = Counter(parse_name(p.stem)[2] or chapter_from_path(rel(p)) for p in files)
+    found.pop(None, None)
+    if not found: return None, None
+    ch, n = found.most_common(1)[0]
+    return (ch if n >= len(files) / 2 else None), ch
+
+def file_chapter(p, folder_ch, rel=lambda p: p):
+    """そのファイルを採点する章。フォルダの章が決まっていればそれを使う(別の章のファイルを出した学生は、その章として採点しない)。
+    (章, ファイル名などに書かれた別の章 または None)"""
+    own = parse_name(p.stem)[2] or chapter_from_path(rel(p))
+    if folder_ch and own and own != folder_ch: return folder_ch, own
+    return own or folder_ch, None
+
+def made_by_script(p):
+    """ファイルが Python(openpyxl)などのプログラムで作られたか(作成者・アプリ名)。Excelで作業していない可能性がある → 先生向けの注意のみ。"""
+    try:
+        with zipfile.ZipFile(p) as z:
+            meta = "".join(z.read(n).decode("utf8", "ignore") for n in ("docProps/core.xml", "docProps/app.xml") if n in z.namelist())
+    except Exception:
+        return False
+    return bool(re.search(r"<dc:creator>\s*openpyxl|<Application>[^<]*openpyxl", meta, re.I))
 
 def is_late(p):
     """遅延の提出か: Canvasの一括ダウンロードのファイル名の「late」、または先生が仕分けたフォルダ名の「遅延」。"""
@@ -373,6 +398,8 @@ def load_plugins():
 
 # ───────── 実行部(出力はExcel) ─────────
 LABELS["FILENAME"] = "ファイル名から学生番号または氏名を読み取れない"
+LABELS["MADE_BY_SCRIPT"] = "ファイルがプログラム(openpyxl)で作られている(Excelで作業していない可能性。要確認・注意のみ)"
+LABELS["CHAPTER_MISMATCH"] = "ファイル名・フォルダ名の章が、採点した章と違う(別の課題のファイルを提出した可能性。要確認)"
 LABELS["LATE"] = LABELS_LATE
 COMMENTS["LATE"] = "※提出期限を過ぎてから提出されたため、評価を1段階下げています({items})。"
 GRADES = ["S", "A", "B", "C", "D", "評価外", "未対応"]
@@ -470,10 +497,10 @@ def pick_folder(prompt, start=None):
     except Exception:
         return None
 
-def ask_chapter():
-    """ファイル名から章を判別できないファイルに使う章番号を、ダイアログで尋ねる。"""
+def ask_chapter(default=1):
+    """フォルダの章番号を、ダイアログで尋ねる。"""
     try:
-        r = subprocess.run(["osascript", "-e", 'text returned of (display dialog "この提出フォルダは第何章の課題ですか?(ファイル名から章を判別できないファイルに使います)" default answer "1")'],
+        r = subprocess.run(["osascript", "-e", f'text returned of (display dialog "この提出フォルダは第何章の課題ですか?(フォルダのすべてのファイルを、この章として採点します)" default answer "{default or 1}")'],
                            capture_output=True, text=True)
         if r.returncode == 0 and r.stdout.strip().isdigit(): return int(r.stdout.strip())
     except FileNotFoundError:
@@ -761,7 +788,7 @@ def verify_feedback(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder", nargs="?"); ap.add_argument("--ref"); ap.add_argument("--out", default="out")
-    ap.add_argument("--chapter", type=int, help="ファイル名から章を判別できないときに使う章番号(--export では対象の章)")
+    ap.add_argument("--chapter", type=int, help="このフォルダの課題の章番号(すべてのファイルをこの章として採点する。--export では対象の章)")
     ap.add_argument("--export", action="store_true", help="採点結果.xlsxからCanvas取り込み用CSVを作る")
     ap.add_argument("--letters", action="store_true", help="--export で、点数ではなくS〜Dの文字をそのまま出力する(試験用)")
     ap.add_argument("--post", action="store_true", help="点数とコメントをCanvas APIで送る(--send を付けない限り、確認のみ)")
@@ -793,17 +820,18 @@ def main():
             if hit: refs[n] = hit[0]
     files = sorted(p for p in sub.rglob("*.xlsx") if not p.name.startswith(("~$", ".")))
     outdir.mkdir(parents=True, exist_ok=True)
-    if a.chapter is None:       # フォルダの章は、ファイル名に章が書かれているものの最頻値から自動で決める
-        found = Counter(parse_name(p.stem)[2] or chapter_from_path(p) for p in files) - Counter({None: 10**9})
-        found.pop(None, None)
-        if found:
-            a.chapter = found.most_common(1)[0][0]
-            print(f"フォルダの章を第{a.chapter}章と判断しました(ファイル名に章がないファイルも第{a.chapter}章として処理します)")
-        elif not a.folder:
-            a.chapter = ask_chapter()
+    if a.chapter is None:       # フォルダの章は、ファイル名・フォルダ名に章が書かれたファイルが半数以上あれば、その最頻値。なければ尋ねる
+        a.chapter, guess = folder_chapter(files)
+        if a.chapter:
+            print(f"フォルダの章を第{a.chapter}章と判断しました(すべてのファイルを第{a.chapter}章として処理します)")
+        else:
+            a.chapter = ask_chapter(guess)
+            if not a.chapter:
+                print("フォルダの章を判断できませんでした。--chapter で章を指定してください(例: --chapter 3)"); return
     rows, longrows = [], []
     for p in files:
-        sid, name, ch, fn_ok = parse_name(p.stem, chapter_from_path(p) or a.chapter)
+        sid, name, _, fn_ok = parse_name(p.stem)
+        ch, other = file_chapter(p, a.chapter)
         base = {"学生番号": sid, "氏名": name, "課題": ch or "", "ファイル": p.name}
         if ch not in CHECKERS:
             rows.append(base | {"採点結果": "未対応", "できていない箇所": "", "できていない箇所コード": ""}); continue
@@ -812,6 +840,8 @@ def main():
         except Exception as e:
             g, iss, det = "評価外", [], {"error": str(e)[:80]}
         if not fn_ok: iss = iss + ["FILENAME"]
+        if other: iss = iss + [f"CHAPTER_MISMATCH@第{other}章"]
+        if made_by_script(p): iss = iss + ["MADE_BY_SCRIPT"]
         g, iss, late = apply_file_late(p, g, iss)
         rows.append(base | {"採点結果": g, "遅延": "あり" if late else "", "できていない箇所": "、".join(label_of(c) for c in iss),
                             "できていない箇所コード": ";".join(iss)} | det)
