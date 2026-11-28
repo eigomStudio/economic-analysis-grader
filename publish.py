@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """~/dev/grader/ の grader.py と checkers/ を、Webアプリ(docs/py/)にコピーし、manifest.json を更新する。
-使い方: webapp フォルダで  python3 publish.py   → そのあと、GitHubに反映(git add / commit / push、またはGitHub Desktop)。
+使い方: ~/dev/grader フォルダで  python3 publish.py   → そのあと、GitHubに反映(git add / commit / push、またはGitHub Desktop)。
 内容が変わっていなければ version も変わらないので、余計な更新は起きない。"""
 import hashlib, json, py_compile, shutil, sys, tempfile
 from datetime import date
 from pathlib import Path
 
-here = Path(__file__).resolve().parent
-src = here.parent                               # ローカル版が入っているフォルダ(~/dev/grader/)
+here = Path(__file__).resolve().parent          # ~/dev/grader/(grader.py・checkers・docs が同じ階層にある)
+src = here
 py = here / "docs" / "py"
 
 def die(msg):
     print("中止:", msg); sys.exit(1)
 
-if not (src / "grader.py").exists(): die(f"{src}/grader.py が見つかりません。webapp フォルダを、grader.py と同じフォルダの中に置いてください。")
+if not (src / "grader.py").exists(): die(f"{src}/grader.py が見つかりません。")
 if not (py / "manifest.json").exists(): die(f"{py}/manifest.json が見つかりません。")
 
 files = {"grader.py": src / "grader.py"}

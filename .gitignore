@@ -8,3 +8,8 @@ out/
 .venv/
 salt.txt
 __pycache__/
+_migration_backup_*/
+grader_20*.py
+*実行方法*.txt
+*Githubとの同期方法*.txt
+Claude outputs/
