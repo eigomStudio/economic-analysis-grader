@@ -27,6 +27,7 @@ def register(api):
         "C4_NO_CHART": "散布図がない",
         "C4_FEW_CHART": "散布図が3つ(1970・1985・2000年)そろっていない",
         "C4_NOT_SCATTER": "散布図になっていない、または縦軸・横軸が逆",
+        "C4_BUBBLE": "散布図ではなくバブルチャートになっている",
         "C4_NO_AXIS_TITLE": "軸ラベル(縦軸・横軸の名前)がない",
         "C4_SCALE": "軸の目盛りの最大値がそろっていない",
         "C4_NO_CORR": "相関係数が計算されていない",
@@ -37,7 +38,7 @@ def register(api):
         "C4_NO_ESSAY": "考察がない",
         "C4_SHORT_ESSAY": "考察が短い",
         "C4_ESSAY_CORR": "考察で相関(散布図の傾向や相関係数)に触れていない",
-        "C4_ESSAY_YEARS": "考察で年ごとの変化に触れていない",
+        "C4_ESSAY_YEARS": "考察で年による違いに触れていない",
         "C4_CAUSAL": "相関を因果関係として読んでいる(要確認)",
         "C4_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)",
     })
@@ -45,8 +46,9 @@ def register(api):
         "C4_NO_CHART": "散布図がありません。1970年・1985年・2000年のそれぞれについて、女性労働力率(横軸)と合計特殊出生率(縦軸)の散布図を作成しましょう。",
         "C4_FEW_CHART": "散布図が3つそろっていません。1970年・1985年・2000年のすべてについて作成しましょう。",
         "C4_NOT_SCATTER": "{items}のグラフを確認しましょう。散布図で、横軸を女性労働力率、縦軸を合計特殊出生率にします。",
+        "C4_BUBBLE": "{items}のグラフが、散布図ではなくバブルチャートになっています。グラフの種類を選ぶときに間違えやすいので注意しましょう。「挿入」→「散布図(X,Y)またはバブルチャートの挿入」の一覧から、バブルではなく散布図を選びます。",
         "C4_NO_AXIS_TITLE": "{items}の散布図に、軸ラベル(縦軸・横軸の名前)を付けましょう。",
-        "C4_SCALE": "3つの散布図で、{items}の目盛りの最大値をそろえましょう(横軸は90、縦軸は5.0)。そろえないと、年ごとの変化を正しく比較できません。",
+        "C4_SCALE": "3つの散布図で、{items}の目盛りの最大値をそろえましょう(横軸は90、縦軸は5.0)。そろえないと、年による傾向の違いを正しく比較できません。",
         "C4_NO_CORR": "相関係数が見つかりませんでした。CORREL関数で、年ごとの相関係数を計算しましょう。",
         "C4_CORR_HARD": "相関係数が数値で入力されています。CORREL関数を使って計算しましょう。",
         "C4_MOSTLY_WRONG": "相関係数が正しく計算されていません。CORREL関数の使い方(同じ年の女性労働力率と合計特殊出生率の2つの範囲を指定する)を確認して、再提出してください。",
@@ -86,7 +88,7 @@ def register(api):
                     pos = (re.findall(r"<c:axPos val=\"(\w)\"", ax) or ["?"])[0]
                     mx = re.findall(r"<c:max val=\"([^\"]+)\"", ax)
                     axes["x" if pos in "bt" else "y"] = {"title": "<c:title>" in ax, "max": float(mx[0]) if mx else None}
-                out.append({"scatter": "<c:scatterChart>" in x, "x": xs, "y": ys, "axes": axes})
+                out.append({"scatter": "<c:scatterChart>" in x, "bubble": "<c:bubbleChart>" in x, "x": xs, "y": ys, "axes": axes})
         return out
 
     def col_of(ref):
@@ -129,13 +131,14 @@ def register(api):
         iss = []
         # ── 散布図
         LCOL = {"B": 1970, "C": 1985, "D": 2000}; TCOL = {"E": 1970, "F": 1985, "G": 2000}
-        found, bad, notitle, ymax, xmax = {}, [], [], {}, {}
+        found, bad, bubble, notitle, ymax, xmax = {}, [], [], [], {}, {}
         for ch in charts(path):
             xc = col_of(ch["x"][0]) if ch["x"] else None; yc = col_of(ch["y"][0]) if ch["y"] else None
             year = LCOL.get(xc) or TCOL.get(yc) or LCOL.get(yc) or TCOL.get(xc)
             if year is None or year in found: continue
             found[year] = ch
-            if not ch["scatter"] or xc not in LCOL or yc not in TCOL: bad.append(f"{year}年")
+            if ch["bubble"]: bubble.append(f"{year}年")
+            elif not ch["scatter"] or xc not in LCOL or yc not in TCOL: bad.append(f"{year}年")
             if not all(ch["axes"].get(k, {}).get("title") for k in ("x", "y")): notitle.append(f"{year}年")
             m = ch["axes"].get("y", {}).get("max")
             ymax[year] = m if m is not None else nice_max(max(tfr[year]))
@@ -146,6 +149,7 @@ def register(api):
             chart = "OK"
             if len(found) < 3: chart = "HALF"; iss.append("C4_FEW_CHART")
             if bad: chart = "HALF"; iss.append("C4_NOT_SCATTER@" + ",".join(bad))
+            if bubble: chart = "HALF"; iss.append("C4_BUBBLE@" + ",".join(bubble))
             if notitle: chart = "HALF"; iss.append("C4_NO_AXIS_TITLE@" + ",".join(notitle))
             sc = [nm for nm, d in (("横軸", xmax), ("縦軸", ymax)) if len(d) >= 2 and max(d.values()) - min(d.values()) > 1e-6]
             if sc: chart = "HALF"; iss.append("C4_SCALE@" + ",".join(sc))
