@@ -27,6 +27,7 @@ ALLOWED_FUNCS = {"SUM"}                 # 寄与度・寄与率の表で使っ�
 def register(api):
     LABELS, COMMENTS, nl = api.LABELS, api.COMMENTS, api.norm_label
     LABELS.update({
+        "C3_MULTI_SHEET": "シートが複数ある",
         "C3_HARDCODED": "寄与度・寄与率を数式でなく数値で入力している",
         "C3_NO_TABLE": "寄与度・寄与率の表が見つからない",
         "C3_WRONG": "寄与度・寄与率の計算結果に誤りがある",
@@ -57,6 +58,7 @@ def register(api):
         "C3_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)",
     })
     COMMENTS.update({
+        "C3_MULTI_SHEET": "提出するシートは、課題のシート1枚だけにしましょう。",
         "C3_HARDCODED": "寄与度・寄与率が数値で入力されています。セル参照を使った数式で計算しましょう。",
         "C3_NO_TABLE": "寄与度・寄与率の表が見つかりませんでした。輸出・輸入それぞれの寄与度と寄与率の表を作成しましょう。",
         "C3_WRONG": "{items}の計算結果が正しくない箇所があります。寄与度は「(今年の値−前年の値)÷前年の総額×100」、寄与率は「(今年の値−前年の値)÷(今年の総額−前年の総額)×100」です。",
@@ -159,11 +161,11 @@ def register(api):
     def check3(path, ref):
         wb = load_workbook(path); ws = wb.worksheets[0]
         wsv = load_workbook(path, data_only=True).worksheets[0]
-        iss, det = [], {}
+        iss, det = ([ "C3_MULTI_SHEET" ] if len(wb.worksheets) > 1 else []), {}
         # ── 元データ(輸出・輸入の表)
         src = blocks(ws, 1, 40)
         if len(src) < 2:
-            return "評価外", ["C3_NO_TABLE"], {}
+            return "評価外", iss + ["C3_NO_TABLE"], {}
         (er, _), (ir, _) = src[0], src[1]
         sy = {"exp": year_cols(wsv, ws, er - 1), "imp": year_cols(wsv, ws, ir - 1)}
         srow = {"exp": er, "imp": ir}

@@ -24,6 +24,7 @@ NEGATE = r"わけではな|とは限らな|とはいえな|とは言えな|示�
 def register(api):
     LABELS, COMMENTS, nl = api.LABELS, api.COMMENTS, api.norm_label
     LABELS.update({
+        "C4_MULTI_SHEET": "シートが複数ある",
         "C4_NO_CHART": "散布図がない",
         "C4_FEW_CHART": "散布図が3つ(1970・1985・2000年)そろっていない",
         "C4_NOT_SCATTER": "散布図になっていない、または縦軸・横軸が逆",
@@ -43,6 +44,7 @@ def register(api):
         "C4_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)",
     })
     COMMENTS.update({
+        "C4_MULTI_SHEET": "提出するシートは、課題のシート1枚だけにしましょう。",
         "C4_NO_CHART": "散布図がありません。1970年・1985年・2000年のそれぞれについて、女性労働力率(横軸)と合計特殊出生率(縦軸)の散布図を作成しましょう。",
         "C4_FEW_CHART": "散布図が3つそろっていません。1970年・1985年・2000年のすべてについて作成しましょう。",
         "C4_NOT_SCATTER": "{items}のグラフを確認しましょう。散布図で、横軸を女性労働力率、縦軸を合計特殊出生率にします。",
@@ -122,13 +124,14 @@ def register(api):
     def check4(path, ref):
         wb = load_workbook(path); ws = wb.worksheets[0]
         wsv = load_workbook(path, data_only=True).worksheets[0]
+        multi = ["C4_MULTI_SHEET"] if len(wb.worksheets) > 1 else []
         rows = data_rows(wsv)
         if len(rows) < 5:
-            return "評価外", ["C4_NO_CHART"], {}
+            return "評価外", multi + ["C4_NO_CHART"], {}
         lab = {y: [wsv.cell(r, 2 + i).value for r in rows] for i, y in enumerate(YEARS)}
         tfr = {y: [wsv.cell(r, 5 + i).value for r in rows] for i, y in enumerate(YEARS)}
         exp = {y: statistics.correlation(lab[y], tfr[y]) for y in YEARS}
-        iss = []
+        iss = multi
         # ── 散布図
         LCOL = {"B": 1970, "C": 1985, "D": 2000}; TCOL = {"E": 1970, "F": 1985, "G": 2000}
         found, bad, bubble, notitle, ymax, xmax = {}, [], [], [], {}, {}
