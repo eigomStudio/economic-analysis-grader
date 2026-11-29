@@ -42,6 +42,7 @@ def register(api):
         "C4_ESSAY_YEARS": "考察で年による違いに触れていない",
         "C4_CAUSAL": "相関を因果関係として読んでいる(要確認)",
         "C4_ESSAY_IN_CELL": "考察をテキストボックスでなくセルに書いている(注意のみ)",
+        "C4_RANGE_HEADER": "グラフのデータ範囲に見出し行(年の数値)が混ざっている(できていない)",
     })
     COMMENTS.update({
         "C4_MULTI_SHEET": "提出するシートは、課題のシート1枚だけにしましょう。",
@@ -62,6 +63,7 @@ def register(api):
         "C4_ESSAY_YEARS": "1970年・1985年・2000年で、関係がどう変わったかを比べてみましょう。",
         "C4_CAUSAL": "相関があることは、因果関係があることを示しているわけではありません。「女性の労働力率を上げれば出生率が上がる」とは言えない点に注意しましょう。正の相関の背景には、女性の労働力率が高い国々で、仕事と子育ての両立支援策が充実してきたことなどが考えられます。",
         "C4_ESSAY_IN_CELL": "考察はセルではなく、テキストボックスに書きましょう(今回はセルの文章を考察として評価しています)。",
+        "C4_RANGE_HEADER": "{items}のグラフで、データの範囲に見出し行(「1970」のような年の数値)が混ざっています。散布図を作るときは、データの行(国名の行)だけを選択し、見出しの行は含めないようにしましょう。",
     })
 
     def num(v): return isinstance(v, (int, float)) and not isinstance(v, bool)
@@ -96,6 +98,10 @@ def register(api):
     def col_of(ref):
         m = re.search(r"\$?([A-Z]{1,3})\$?\d+", ref.split("!")[-1])
         return m.group(1) if m else None
+
+    def rows_of(ref):
+        ns = re.findall(r"\$?[A-Z]{1,3}\$?(\d+)", ref.split("!")[-1])
+        return (int(ns[0]), int(ns[-1])) if ns else None
 
     def essay_of(path, ws):
         boxes = []
@@ -134,7 +140,7 @@ def register(api):
         iss = multi
         # ── 散布図
         LCOL = {"B": 1970, "C": 1985, "D": 2000}; TCOL = {"E": 1970, "F": 1985, "G": 2000}
-        found, bad, bubble, notitle, ymax, xmax = {}, [], [], [], {}, {}
+        found, bad, bubble, rangebad, notitle, ymax, xmax = {}, [], [], [], [], {}, {}
         for ch in charts(path):
             xc = col_of(ch["x"][0]) if ch["x"] else None; yc = col_of(ch["y"][0]) if ch["y"] else None
             year = LCOL.get(xc) or TCOL.get(yc) or LCOL.get(yc) or TCOL.get(xc)
@@ -142,6 +148,7 @@ def register(api):
             found[year] = ch
             if ch["bubble"]: bubble.append(f"{year}年")
             elif not ch["scatter"] or xc not in LCOL or yc not in TCOL: bad.append(f"{year}年")
+            elif rows_of(ch["x"][0]) != (rows[0], rows[-1]) or rows_of(ch["y"][0]) != (rows[0], rows[-1]): rangebad.append(f"{year}年")
             if not all(ch["axes"].get(k, {}).get("title") for k in ("x", "y")): notitle.append(f"{year}年")
             m = ch["axes"].get("y", {}).get("max")
             ymax[year] = m if m is not None else nice_max(max(tfr[year]))
@@ -156,6 +163,7 @@ def register(api):
             if notitle: chart = "HALF"; iss.append("C4_NO_AXIS_TITLE@" + ",".join(notitle))
             sc = [nm for nm, d in (("横軸", xmax), ("縦軸", ymax)) if len(d) >= 2 and max(d.values()) - min(d.values()) > 1e-6]
             if sc: chart = "HALF"; iss.append("C4_SCALE@" + ",".join(sc))
+            if rangebad: chart = "NG"; iss.append("C4_RANGE_HEADER@" + ",".join(rangebad))
         # ── 相関係数
         ok, hard, wrong = set(), set(), 0
         for row in ws.iter_rows():
