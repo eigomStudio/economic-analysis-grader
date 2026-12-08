@@ -19,6 +19,7 @@
 両方「できていない」でD(再提出)。
 """
 import re
+import unicodedata
 from openpyxl import load_workbook
 
 EXPECTED = {
@@ -44,7 +45,7 @@ def register(api):
     })
     COMMENTS.update({
         "C5_NO_SHEET": "男性の回帰分析の結果シートが見つかりませんでした。「データ分析」→「回帰分析」を行い、新しいシートに出力しましょう。",
-        "C5_WRONG_VALUE": "男性の回帰結果が模範解答と異なります。入力範囲(X範囲・Y範囲)が正しいか確認しましょう。",
+        "C5_WRONG_VALUE": "男性の回帰結果が模範解答と異なります。配布された正しいデータ(年度・範囲)を使って回帰分析をやり直しましょう。間違ったデータで分析している可能性があります。",
         "C5_INCONSISTENT": "男性の回帰結果の数値を直接書き換えていませんか。「データ分析」→「回帰分析」の出力をそのまま使いましょう。",
         "C5_NO_LABEL": "男性の表で、説明変数の行が「年齢」ではなく「X 値 1」のようになっています。入力範囲に見出し(「年齢」)を含めたら、「ラベル」にもチェックを入れて実行しましょう(数値自体は正しく計算されています)。",
         "C5_NO_ESSAY": "考察が書かれていません。回帰分析の結果から読み取れることを、テキストボックスにまとめましょう。",
@@ -58,10 +59,12 @@ def register(api):
     def num(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool)
 
-    def find(ws, label, col=1):
-        """指定した列(既定はA列)で、正規化して一致するセルの行番号を探す(なければNone)。"""
+    def find(ws, label, col=1, min_row=1, max_row=None):
+        """指定した列(既定はA列)で、正規化して一致するセルの行番号を探す(なければNone)。
+        min_row/max_rowで範囲を絞れる(回帰分析の出力ブロックの外にある、データ表の見出しなどの
+        「おとり」の一致を拾わないようにするため)。"""
         target = nl(label)
-        for row in ws.iter_rows(min_col=col, max_col=col):
+        for row in ws.iter_rows(min_row=min_row, max_row=max_row, min_col=col, max_col=col):
             for c in row:
                 if nl(c.value) == target:
                     return c.row
@@ -71,13 +74,18 @@ def register(api):
         return ws.cell(row, col).value if row else None
 
     def parse_sheet(ws):
-        """回帰分析の出力シートから主要な数値を読む。「回帰統計」が見つからなければ None(このシートは対象外)。"""
-        if not find(ws, "回帰統計"):
+        """回帰分析の出力シートから主要な数値を読む。「回帰統計」が見つからなければ None(このシートは対象外)。
+        データと回帰分析の結果を同じシートに出している学生がいるため、「回帰統計」の行(アンカー)が
+        見つかった後は、そこから一定範囲内だけを対象に各項目を探す(データ表側に「合計」「回帰」など
+        紛らわしい見出しがあっても、そちらを誤って拾わないようにするため)。"""
+        anchor = find(ws, "回帰統計")
+        if not anchor:
             return None
-        r_r, r_r2, r_adj = find(ws, "重相関R"), find(ws, "重決定R2"), find(ws, "補正R2")
-        r_se, r_n = find(ws, "標準誤差"), find(ws, "観測数")
-        r_reg, r_res, r_tot = find(ws, "回帰"), find(ws, "残差"), find(ws, "合計")
-        r_sec = find(ws, "切片")
+        lo, hi = anchor, anchor + 40
+        r_r, r_r2, r_adj = find(ws, "重相関R", min_row=lo, max_row=hi), find(ws, "重決定R2", min_row=lo, max_row=hi), find(ws, "補正R2", min_row=lo, max_row=hi)
+        r_se, r_n = find(ws, "標準誤差", min_row=lo, max_row=hi), find(ws, "観測数", min_row=lo, max_row=hi)
+        r_reg, r_res, r_tot = find(ws, "回帰", min_row=lo, max_row=hi), find(ws, "残差", min_row=lo, max_row=hi), find(ws, "合計", min_row=lo, max_row=hi)
+        r_sec = find(ws, "切片", min_row=lo, max_row=hi)
         if not all([r_r, r_r2, r_adj, r_se, r_n, r_reg, r_res, r_tot, r_sec]):
             return None
         slope_row = r_sec + 1
@@ -160,6 +168,9 @@ def register(api):
 
         # ── 考察
         text = api.textboxes(path)
+        # 全角数字(例:「R２」)などがそのままだと正規表現に掛からないため、内容チェックは
+        # NFKC正規化したテキストに対して行う(文字数カウントは従来通りnl()を使う)。
+        text_n = unicodedata.normalize("NFKC", text)
         n_es = len(nl(text))
         ess = []
         if n_es < 10:
@@ -168,13 +179,17 @@ def register(api):
             lack = []
             if n_es < 150:
                 lack.append("C5_SHORT_ESSAY")
-            if not re.search(r"決定係数|R\s*2|有意", text):
+            if not re.search(r"決定係数|R\s*2|有意", text_n):
                 lack.append("C5_ESSAY_R2")
-            if not re.search(r"(歳|年齢)[^。]{0,15}(増える|上がる|増加|高くなる)[^。]{0,20}(増加|増える|円)", text):
+            # 「年齢が1歳上がると◯円増加する」のような言い方だけでなく、「57歳と62歳の差額は
+            # 約259万円」のように具体的な年齢どうしの年収差で係数の大きさを説明する言い方も認める。
+            coef_direct = re.search(r"(歳|年齢)[^。]{0,15}(増える|上がる|増加|高くなる)[^。]{0,20}(増加|増える|円)", text_n)
+            coef_gap = re.search(r"\d+歳[^。]{0,10}\d+歳[^。]{0,15}差額?[^。]{0,10}(万)?円", text_n)
+            if not (coef_direct or coef_gap):
                 lack.append("C5_ESSAY_COEF")
-            if not re.search(r"女性", text):
+            if not re.search(r"女性", text_n):
                 lack.append("C5_ESSAY_COMPARE")
-            if not re.search(r"(差|格差)[^。]{0,15}(拡大|広が|大きく)", text):
+            if not re.search(r"(差|格差)[^。]{0,15}(拡大|広が|大きく)", text_n):
                 lack.append("C5_ESSAY_GAP")
             essay_state = "HALF" if lack else "OK"
             ess += lack
