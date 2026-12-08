@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-5a5fe109",
+  "version": "2026-12-08-46754364",
   "wheels": [
     "et_xmlfile-2.0.0-py3-none-any.whl",
     "openpyxl-3.1.5-py2.py3-none-any.whl"
@@ -7,6 +7,7 @@
   "checkers": [
     "ch02.py",
     "ch03.py",
-    "ch04.py"
+    "ch04.py",
+    "ch05.py"
   ]
 }

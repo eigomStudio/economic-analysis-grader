@@ -1,0 +1,191 @@
+"""第5章 章末課題(賃金構造基本統計調査を用いた、年齢→年収の単回帰分析)のチェッカー。
+Excelの「データ分析」→「回帰分析」の出力(新規シートに出力される)を、男女それぞれ1つずつ確認する。
+配布データ(年齢階級別の年間給与額)は全員共通のため、主要な数値を模範解答と数値で照合する(課題2〜4のように
+学生自身のデータから期待値を計算し直すのではなく、固定の期待値と比較する)。
+
+評価する2項目:
+- 回帰結果: 男女それぞれの出力シートが見つかり、主要な数値(決定係数・係数・切片・有意Fなど)が模範解答と一致しているか。
+  - シート内の数値どうしの関係(変動の合計・分散比(F)・t値・決定係数の式など)が崩れている場合は、
+    「出力後に数値を書き換えた」可能性が高いとみなし「できていない」(C5_INCONSISTENT)。
+  - 関係は保たれているのに模範解答の数値とだけずれている場合は、「別の範囲・データを参照した」可能性とみなし、
+    同じく「できていない」(C5_WRONG_VALUE)。
+  - 数値はすべて一致しているが、説明変数の行見出しが「年齢」でなく「X 値 1」のような汎用名になっている場合
+    (入力範囲にラベルの行を含めたのに「ラベル」にチェックを入れ忘れた)は、「不十分」(C5_NO_LABEL)のみとする。
+- 考察: 模範解答の考察が押さえている要点(決定係数・有意性への言及、年齢の係数の解釈、男女比較、給与差の拡大)に
+  いくつ触れているか。
+
+評価: 2項目とも「できている」でS、どちらか一方が「不十分」でA、両方「不十分」または一方が「できていない」でB、
+両方「できていない」でD(再提出)。
+"""
+import re
+from openpyxl import load_workbook
+
+NAMES = ["女性", "男性"]
+EXPECTED = {
+    "女性": {"intercept": 2652.4828888888874, "slope": 54.95966666666669, "r2": 0.7231987529587757},
+    "男性": {"intercept": 1819.2766666666648, "slope": 106.77833333333336, "r2": 0.6651017388737667},
+}
+TOL_REL = 1e-5     # 模範解答との相対誤差の許容(同じ配布データなら本来ほぼ完全一致するはず)
+
+
+def register(api):
+    LABELS, COMMENTS, nl = api.LABELS, api.COMMENTS, api.norm_label
+    LABELS.update({
+        "C5_NO_SHEET": "回帰分析の結果シートが見つからない",
+        "C5_WRONG_VALUE": "回帰結果の数値が模範解答と異なる(別のデータ・範囲を参照した可能性)",
+        "C5_INCONSISTENT": "回帰結果の数値どうしの関係が崩れている(数値を書き換えた可能性)",
+        "C5_NO_LABEL": "説明変数の見出しが「年齢」になっていない(範囲にラベルを含めたのに「ラベル」にチェックを入れていない)",
+        "C5_NO_ESSAY": "考察がない",
+        "C5_SHORT_ESSAY": "考察が短い",
+        "C5_ESSAY_R2": "考察で決定係数・有意性に触れていない",
+        "C5_ESSAY_COEF": "考察で年齢の係数(1歳あたりの増加額)の解釈に触れていない",
+        "C5_ESSAY_COMPARE": "考察で男女の比較に触れていない",
+        "C5_ESSAY_GAP": "考察で男女の給与差の拡大に触れていない",
+    })
+    COMMENTS.update({
+        "C5_NO_SHEET": "{items}の回帰分析の結果シートが見つかりませんでした。「データ分析」→「回帰分析」を行い、新しいシートに出力しましょう。",
+        "C5_WRONG_VALUE": "{items}の回帰結果が模範解答と異なります。入力範囲(X範囲・Y範囲)が正しいか確認しましょう。",
+        "C5_INCONSISTENT": "{items}の回帰結果の数値を直接書き換えていませんか。「データ分析」→「回帰分析」の出力をそのまま使いましょう。",
+        "C5_NO_LABEL": "{items}の表で、説明変数の行が「年齢」ではなく「X 値 1」のようになっています。入力範囲に見出し(「年齢」)を含めたら、「ラベル」にもチェックを入れて実行しましょう(数値自体は正しく計算されています)。",
+        "C5_NO_ESSAY": "考察が書かれていません。回帰分析の結果から読み取れることを、テキストボックスにまとめましょう。",
+        "C5_SHORT_ESSAY": "考察をもう少し詳しく書いてみましょう。",
+        "C5_ESSAY_R2": "決定係数や有意F・P値から、回帰式にどの程度説明力があるかに触れましょう。",
+        "C5_ESSAY_COEF": "年齢の係数の値から、年齢が1歳上がると年収がどのくらい増えるかを読み取りましょう。",
+        "C5_ESSAY_COMPARE": "男女の結果を比較し、どちらの方が年齢による説明力が強い(弱い)かに触れましょう。",
+        "C5_ESSAY_GAP": "男女の係数の差から、年齢とともに給与の差がどう変化するかに触れましょう。",
+    })
+
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+    def find(ws, label, col=1):
+        """指定した列(既定はA列)で、正規化して一致するセルの行番号を探す(なければNone)。"""
+        target = nl(label)
+        for row in ws.iter_rows(min_col=col, max_col=col):
+            for c in row:
+                if nl(c.value) == target:
+                    return c.row
+        return None
+
+    def val(ws, row, col):
+        return ws.cell(row, col).value if row else None
+
+    def parse_sheet(ws):
+        """回帰分析の出力シートから主要な数値を読む。「回帰統計」が見つからなければ None(このシートは対象外)。"""
+        if not find(ws, "回帰統計"):
+            return None
+        r_r, r_r2, r_adj = find(ws, "重相関R"), find(ws, "重決定R2"), find(ws, "補正R2")
+        r_se, r_n = find(ws, "標準誤差"), find(ws, "観測数")
+        r_reg, r_res, r_tot = find(ws, "回帰"), find(ws, "残差"), find(ws, "合計")
+        r_sec = find(ws, "切片")
+        if not all([r_r, r_r2, r_adj, r_se, r_n, r_reg, r_res, r_tot, r_sec]):
+            return None
+        slope_row = r_sec + 1
+        return dict(
+            r=val(ws, r_r, 2), r2=val(ws, r_r2, 2), adjr2=val(ws, r_adj, 2), se=val(ws, r_se, 2), n=val(ws, r_n, 2),
+            ss_reg=val(ws, r_reg, 3), ss_res=val(ws, r_res, 3), ss_tot=val(ws, r_tot, 3),
+            ms_reg=val(ws, r_reg, 4), ms_res=val(ws, r_res, 4), f=val(ws, r_reg, 5),
+            b0=val(ws, r_sec, 2), se0=val(ws, r_sec, 3), t0=val(ws, r_sec, 4),
+            b1=val(ws, slope_row, 2), se1=val(ws, slope_row, 3), t1=val(ws, slope_row, 4),
+            label=nl(val(ws, slope_row, 1)),
+        )
+
+    def consistent(d):
+        """シート内の数値どうしの関係が、本物のExcel回帰出力として成り立っているか(書き換えられていないか)。"""
+        try:
+            n = d["n"]
+            if not num(n) or n < 3:
+                return False
+            df_res = n - 2
+
+            def close(a, b, tol=1e-4):
+                return abs(a - b) <= tol * max(abs(b), 1)
+
+            checks = [
+                close(d["ss_reg"] + d["ss_res"], d["ss_tot"]),
+                close(d["ms_reg"], d["ss_reg"]),                       # 回帰の自由度は常に1
+                close(d["ms_res"], d["ss_res"] / df_res),
+                close(d["f"], d["ms_reg"] / d["ms_res"]),
+                close(d["r2"], d["ss_reg"] / d["ss_tot"], 1e-6),
+                close(d["r"], d["r2"] ** 0.5, 1e-6),
+                close(d["adjr2"], 1 - (1 - d["r2"]) * (n - 1) / (n - 2), 1e-6),
+                close(d["se"], d["ms_res"] ** 0.5),
+                close(d["t0"], d["b0"] / d["se0"]),
+                close(d["t1"], d["b1"] / d["se1"]),
+            ]
+            return all(checks)
+        except Exception:
+            return False
+
+    def close_to_expected(a, b):
+        return num(a) and num(b) and abs(a - b) <= TOL_REL * max(abs(b), 1e-9)
+
+    @api.checker(5)
+    def check5(path, ref):
+        wb = load_workbook(path)
+        found = {}
+        for ws in wb.worksheets:
+            d = parse_sheet(ws)
+            if not d:
+                continue
+            name = next((nm for nm in NAMES if nm in ws.title), None)
+            if not name:          # シート名から判断できなければ、係数の近さでどちらのシートか推定する
+                name = min(NAMES, key=lambda nm: abs(d["b1"] - EXPECTED[nm]["slope"]) if num(d["b1"]) else 1e18)
+            if name not in found:
+                found[name] = d
+
+        iss, states = [], []
+        for name in NAMES:
+            d = found.get(name)
+            if not d:
+                states.append("NG"); iss.append(f"C5_NO_SHEET@{name}")
+                continue
+            exp = EXPECTED[name]
+            ok_consistent = consistent(d)
+            ok_values = (close_to_expected(d["r2"], exp["r2"]) and close_to_expected(d["b1"], exp["slope"])
+                         and close_to_expected(d["b0"], exp["intercept"]))
+            if not ok_consistent:
+                states.append("NG"); iss.append(f"C5_INCONSISTENT@{name}")
+            elif not ok_values:
+                states.append("NG"); iss.append(f"C5_WRONG_VALUE@{name}")
+            elif re.fullmatch(r"X値\d+", d["label"] or ""):
+                states.append("HALF"); iss.append(f"C5_NO_LABEL@{name}")
+            else:
+                states.append("OK")
+        reg_state = "NG" if "NG" in states else ("HALF" if "HALF" in states else "OK")
+
+        # ── 考察
+        text = api.textboxes(path)
+        n_es = len(nl(text))
+        ess = []
+        if n_es < 10:
+            essay_state = "NG"; ess.append("C5_NO_ESSAY")
+        else:
+            lack = []
+            if n_es < 150:
+                lack.append("C5_SHORT_ESSAY")
+            if not re.search(r"決定係数|R\s*2|有意", text):
+                lack.append("C5_ESSAY_R2")
+            if not re.search(r"(歳|年齢)[^。]{0,15}(増える|上がる|増加|高くなる)[^。]{0,20}(増加|増える|円)", text):
+                lack.append("C5_ESSAY_COEF")
+            if not re.search(r"(男性|女性)[^。]{0,40}(男性|女性)", text):
+                lack.append("C5_ESSAY_COMPARE")
+            if not re.search(r"(差|格差)[^。]{0,15}(拡大|広が|大きく)", text):
+                lack.append("C5_ESSAY_GAP")
+            essay_state = "HALF" if lack else "OK"
+            ess += lack
+        iss += ess
+
+        st = [reg_state, essay_state]
+        if st.count("NG") >= 2:
+            grade = "D"
+        elif st.count("NG") == 1:
+            grade = "B"
+        elif st.count("HALF") == 2:
+            grade = "B"
+        elif st.count("HALF") == 1:
+            grade = "A"
+        else:
+            grade = "S"
+        J = {"OK": "できている", "HALF": "不十分", "NG": "できていない"}
+        return grade, iss, {"回帰結果": J[reg_state], "考察": J[essay_state], "考察文字数": n_es}
