@@ -1,18 +1,19 @@
 """第5章 章末課題(賃金構造基本統計調査を用いた、年齢→年収の単回帰分析)のチェッカー。
-Excelの「データ分析」→「回帰分析」の出力(新規シートに出力される)を、男女それぞれ1つずつ確認する。
-配布データ(年齢階級別の年間給与額)は全員共通のため、主要な数値を模範解答と数値で照合する(課題2〜4のように
-学生自身のデータから期待値を計算し直すのではなく、固定の期待値と比較する)。
+女性の回帰分析は授業内で提示済みのため、学生が提出するのは男性の回帰分析の結果(Excelの「データ分析」→
+「回帰分析」の出力、新規シート)のみ。考察では、授業で示された女性の結果との比較が求められる。
+配布データ(男性の年齢階級別の年間給与額)は全員共通のため、主要な数値を模範解答と数値で照合する
+(課題2〜4のように学生自身のデータから期待値を計算し直すのではなく、固定の期待値と比較する)。
 
 評価する2項目:
-- 回帰結果: 男女それぞれの出力シートが見つかり、主要な数値(決定係数・係数・切片・有意Fなど)が模範解答と一致しているか。
+- 回帰結果(男性): 出力シートが見つかり、主要な数値(決定係数・係数・切片・有意Fなど)が模範解答と一致しているか。
   - シート内の数値どうしの関係(変動の合計・分散比(F)・t値・決定係数の式など)が崩れている場合は、
     「出力後に数値を書き換えた」可能性が高いとみなし「できていない」(C5_INCONSISTENT)。
   - 関係は保たれているのに模範解答の数値とだけずれている場合は、「別の範囲・データを参照した」可能性とみなし、
     同じく「できていない」(C5_WRONG_VALUE)。
   - 数値はすべて一致しているが、説明変数の行見出しが「年齢」でなく「X 値 1」のような汎用名になっている場合
     (入力範囲にラベルの行を含めたのに「ラベル」にチェックを入れ忘れた)は、「不十分」(C5_NO_LABEL)のみとする。
-- 考察: 模範解答の考察が押さえている要点(決定係数・有意性への言及、年齢の係数の解釈、男女比較、給与差の拡大)に
-  いくつ触れているか。
+- 考察: 模範解答の考察が押さえている要点(決定係数・有意性への言及、年齢の係数の解釈、女性(授業で提示済み)との
+  比較、男女の給与差の拡大)にいくつ触れているか。
 
 評価: 2項目とも「できている」でS、どちらか一方が「不十分」でA、両方「不十分」または一方が「できていない」でB、
 両方「できていない」でD(再提出)。
@@ -20,7 +21,6 @@ Excelの「データ分析」→「回帰分析」の出力(新規シートに�
 import re
 from openpyxl import load_workbook
 
-NAMES = ["女性", "男性"]
 EXPECTED = {
     "女性": {"intercept": 2652.4828888888874, "slope": 54.95966666666669, "r2": 0.7231987529587757},
     "男性": {"intercept": 1819.2766666666648, "slope": 106.77833333333336, "r2": 0.6651017388737667},
@@ -31,7 +31,7 @@ TOL_REL = 1e-5     # 模範解答との相対誤差の許容(同じ配布デー�
 def register(api):
     LABELS, COMMENTS, nl = api.LABELS, api.COMMENTS, api.norm_label
     LABELS.update({
-        "C5_NO_SHEET": "回帰分析の結果シートが見つからない",
+        "C5_NO_SHEET": "男性の回帰分析の結果シートが見つからない",
         "C5_WRONG_VALUE": "回帰結果の数値が模範解答と異なる(別のデータ・範囲を参照した可能性)",
         "C5_INCONSISTENT": "回帰結果の数値どうしの関係が崩れている(数値を書き換えた可能性)",
         "C5_NO_LABEL": "説明変数の見出しが「年齢」になっていない(範囲にラベルを含めたのに「ラベル」にチェックを入れていない)",
@@ -39,19 +39,19 @@ def register(api):
         "C5_SHORT_ESSAY": "考察が短い",
         "C5_ESSAY_R2": "考察で決定係数・有意性に触れていない",
         "C5_ESSAY_COEF": "考察で年齢の係数(1歳あたりの増加額)の解釈に触れていない",
-        "C5_ESSAY_COMPARE": "考察で男女の比較に触れていない",
+        "C5_ESSAY_COMPARE": "考察で女性(授業で提示済み)との比較に触れていない",
         "C5_ESSAY_GAP": "考察で男女の給与差の拡大に触れていない",
     })
     COMMENTS.update({
-        "C5_NO_SHEET": "{items}の回帰分析の結果シートが見つかりませんでした。「データ分析」→「回帰分析」を行い、新しいシートに出力しましょう。",
-        "C5_WRONG_VALUE": "{items}の回帰結果が模範解答と異なります。入力範囲(X範囲・Y範囲)が正しいか確認しましょう。",
-        "C5_INCONSISTENT": "{items}の回帰結果の数値を直接書き換えていませんか。「データ分析」→「回帰分析」の出力をそのまま使いましょう。",
-        "C5_NO_LABEL": "{items}の表で、説明変数の行が「年齢」ではなく「X 値 1」のようになっています。入力範囲に見出し(「年齢」)を含めたら、「ラベル」にもチェックを入れて実行しましょう(数値自体は正しく計算されています)。",
+        "C5_NO_SHEET": "男性の回帰分析の結果シートが見つかりませんでした。「データ分析」→「回帰分析」を行い、新しいシートに出力しましょう。",
+        "C5_WRONG_VALUE": "男性の回帰結果が模範解答と異なります。入力範囲(X範囲・Y範囲)が正しいか確認しましょう。",
+        "C5_INCONSISTENT": "男性の回帰結果の数値を直接書き換えていませんか。「データ分析」→「回帰分析」の出力をそのまま使いましょう。",
+        "C5_NO_LABEL": "男性の表で、説明変数の行が「年齢」ではなく「X 値 1」のようになっています。入力範囲に見出し(「年齢」)を含めたら、「ラベル」にもチェックを入れて実行しましょう(数値自体は正しく計算されています)。",
         "C5_NO_ESSAY": "考察が書かれていません。回帰分析の結果から読み取れることを、テキストボックスにまとめましょう。",
         "C5_SHORT_ESSAY": "考察をもう少し詳しく書いてみましょう。",
         "C5_ESSAY_R2": "決定係数や有意F・P値から、回帰式にどの程度説明力があるかに触れましょう。",
         "C5_ESSAY_COEF": "年齢の係数の値から、年齢が1歳上がると年収がどのくらい増えるかを読み取りましょう。",
-        "C5_ESSAY_COMPARE": "男女の結果を比較し、どちらの方が年齢による説明力が強い(弱い)かに触れましょう。",
+        "C5_ESSAY_COMPARE": "授業で示した女性の結果と比較し、どちらの方が年齢による説明力が強い(弱い)かに触れましょう。",
         "C5_ESSAY_GAP": "男女の係数の差から、年齢とともに給与の差がどう変化するかに触れましょう。",
     })
 
@@ -120,39 +120,43 @@ def register(api):
     def close_to_expected(a, b):
         return num(a) and num(b) and abs(a - b) <= TOL_REL * max(abs(b), 1e-9)
 
+    def find_male_sheet(wb):
+        """提出が必要なのは男性のシートのみ(女性は授業で提示済みなので、あっても無視する)。"""
+        cands = []
+        for ws in wb.worksheets:
+            d = parse_sheet(ws)
+            if d:
+                cands.append((ws.title, d))
+        for title, d in cands:
+            if "男性" in title:
+                return d
+        non_female = [d for title, d in cands if "女性" not in title]
+        if len(non_female) == 1:
+            return non_female[0]
+        if non_female:
+            return min(non_female, key=lambda d: abs(d["b1"] - EXPECTED["男性"]["slope"]) if num(d["b1"]) else 1e18)
+        return None
+
     @api.checker(5)
     def check5(path, ref):
         wb = load_workbook(path)
-        found = {}
-        for ws in wb.worksheets:
-            d = parse_sheet(ws)
-            if not d:
-                continue
-            name = next((nm for nm in NAMES if nm in ws.title), None)
-            if not name:          # シート名から判断できなければ、係数の近さでどちらのシートか推定する
-                name = min(NAMES, key=lambda nm: abs(d["b1"] - EXPECTED[nm]["slope"]) if num(d["b1"]) else 1e18)
-            if name not in found:
-                found[name] = d
-
-        iss, states = [], []
-        for name in NAMES:
-            d = found.get(name)
-            if not d:
-                states.append("NG"); iss.append(f"C5_NO_SHEET@{name}")
-                continue
-            exp = EXPECTED[name]
+        d = find_male_sheet(wb)
+        iss = []
+        if not d:
+            reg_state = "NG"; iss.append("C5_NO_SHEET")
+        else:
+            exp = EXPECTED["男性"]
             ok_consistent = consistent(d)
             ok_values = (close_to_expected(d["r2"], exp["r2"]) and close_to_expected(d["b1"], exp["slope"])
                          and close_to_expected(d["b0"], exp["intercept"]))
             if not ok_consistent:
-                states.append("NG"); iss.append(f"C5_INCONSISTENT@{name}")
+                reg_state = "NG"; iss.append("C5_INCONSISTENT")
             elif not ok_values:
-                states.append("NG"); iss.append(f"C5_WRONG_VALUE@{name}")
+                reg_state = "NG"; iss.append("C5_WRONG_VALUE")
             elif re.fullmatch(r"X値\d+", d["label"] or ""):
-                states.append("HALF"); iss.append(f"C5_NO_LABEL@{name}")
+                reg_state = "HALF"; iss.append("C5_NO_LABEL")
             else:
-                states.append("OK")
-        reg_state = "NG" if "NG" in states else ("HALF" if "HALF" in states else "OK")
+                reg_state = "OK"
 
         # ── 考察
         text = api.textboxes(path)
@@ -168,7 +172,7 @@ def register(api):
                 lack.append("C5_ESSAY_R2")
             if not re.search(r"(歳|年齢)[^。]{0,15}(増える|上がる|増加|高くなる)[^。]{0,20}(増加|増える|円)", text):
                 lack.append("C5_ESSAY_COEF")
-            if not re.search(r"(男性|女性)[^。]{0,40}(男性|女性)", text):
+            if not re.search(r"女性", text):
                 lack.append("C5_ESSAY_COMPARE")
             if not re.search(r"(差|格差)[^。]{0,15}(拡大|広が|大きく)", text):
                 lack.append("C5_ESSAY_GAP")
@@ -188,4 +192,4 @@ def register(api):
         else:
             grade = "S"
         J = {"OK": "できている", "HALF": "不十分", "NG": "できていない"}
-        return grade, iss, {"回帰結果": J[reg_state], "考察": J[essay_state], "考察文字数": n_es}
+        return grade, iss, {"回帰結果(男性)": J[reg_state], "考察": J[essay_state], "考察文字数": n_es}
