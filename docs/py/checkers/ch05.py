@@ -59,10 +59,20 @@ def register(api):
     def num(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool)
 
-    def find(ws, label, col=1, min_row=1, max_row=None):
-        """指定した列(既定はA列)で、正規化して一致するセルの行番号を探す(なければNone)。
-        min_row/max_rowで範囲を絞れる(回帰分析の出力ブロックの外にある、データ表の見出しなどの
-        「おとり」の一致を拾わないようにするため)。"""
+    def find_anchor(ws, min_row=1):
+        """「回帰統計」に相当するアンカーセルを(行, 列)で探す。「回帰分析の統計量」のような
+        表記ゆれにも対応するため、「回帰」と「統計」を両方含むセルを探す(列は固定しない。
+        データ表と同じシートに結果を出力した場合、データ表の列数ぶん右にずれて出力される
+        ことがあるため)。見つからなければNone。"""
+        for row in ws.iter_rows(min_row=min_row):
+            for c in row:
+                v = nl(c.value)
+                if v and "回帰" in v and "統計" in v:
+                    return (c.row, c.column)
+        return None
+
+    def find(ws, label, col, min_row=1, max_row=None):
+        """指定した列で、正規化して一致するセルの行番号を探す(なければNone)。"""
         target = nl(label)
         for row in ws.iter_rows(min_row=min_row, max_row=max_row, min_col=col, max_col=col):
             for c in row:
@@ -73,29 +83,27 @@ def register(api):
     def val(ws, row, col):
         return ws.cell(row, col).value if row else None
 
-    def parse_sheet(ws):
-        """回帰分析の出力シートから主要な数値を読む。「回帰統計」が見つからなければ None(このシートは対象外)。
-        データと回帰分析の結果を同じシートに出している学生がいるため、「回帰統計」の行(アンカー)が
-        見つかった後は、そこから一定範囲内だけを対象に各項目を探す(データ表側に「合計」「回帰」など
-        紛らわしい見出しがあっても、そちらを誤って拾わないようにするため)。"""
-        anchor = find(ws, "回帰統計")
-        if not anchor:
-            return None
-        lo, hi = anchor, anchor + 40
-        r_r, r_r2, r_adj = find(ws, "重相関R", min_row=lo, max_row=hi), find(ws, "重決定R2", min_row=lo, max_row=hi), find(ws, "補正R2", min_row=lo, max_row=hi)
-        r_se, r_n = find(ws, "標準誤差", min_row=lo, max_row=hi), find(ws, "観測数", min_row=lo, max_row=hi)
-        r_reg, r_res, r_tot = find(ws, "回帰", min_row=lo, max_row=hi), find(ws, "残差", min_row=lo, max_row=hi), find(ws, "合計", min_row=lo, max_row=hi)
-        r_sec = find(ws, "切片", min_row=lo, max_row=hi)
+    def parse_block(ws, anchor_row, anchor_col):
+        """アンカー位置から回帰分析の出力ブロックの主要な数値を読む。ラベルの列はアンカーと
+        同じ列、数値はそこから一定の相対位置にあるという前提で読む(アンカーが見つかった後、
+        そこから一定範囲内だけを対象にすることで、データ表側の紛らわしい見出しを誤って
+        拾わないようにもしている)。必要な項目がそろわなければNone(このブロックは対象外)。"""
+        lo, hi, col = anchor_row, anchor_row + 40, anchor_col
+        r_r, r_r2, r_adj = find(ws, "重相関R", col, lo, hi), find(ws, "重決定R2", col, lo, hi), find(ws, "補正R2", col, lo, hi)
+        r_se, r_n = find(ws, "標準誤差", col, lo, hi), find(ws, "観測数", col, lo, hi)
+        r_reg, r_res, r_tot = find(ws, "回帰", col, lo, hi), find(ws, "残差", col, lo, hi), find(ws, "合計", col, lo, hi)
+        r_sec = find(ws, "切片", col, lo, hi)
         if not all([r_r, r_r2, r_adj, r_se, r_n, r_reg, r_res, r_tot, r_sec]):
             return None
         slope_row = r_sec + 1
         return dict(
-            r=val(ws, r_r, 2), r2=val(ws, r_r2, 2), adjr2=val(ws, r_adj, 2), se=val(ws, r_se, 2), n=val(ws, r_n, 2),
-            ss_reg=val(ws, r_reg, 3), ss_res=val(ws, r_res, 3), ss_tot=val(ws, r_tot, 3),
-            ms_reg=val(ws, r_reg, 4), ms_res=val(ws, r_res, 4), f=val(ws, r_reg, 5),
-            b0=val(ws, r_sec, 2), se0=val(ws, r_sec, 3), t0=val(ws, r_sec, 4),
-            b1=val(ws, slope_row, 2), se1=val(ws, slope_row, 3), t1=val(ws, slope_row, 4),
-            label=nl(val(ws, slope_row, 1)),
+            r=val(ws, r_r, col + 1), r2=val(ws, r_r2, col + 1), adjr2=val(ws, r_adj, col + 1),
+            se=val(ws, r_se, col + 1), n=val(ws, r_n, col + 1),
+            ss_reg=val(ws, r_reg, col + 2), ss_res=val(ws, r_res, col + 2), ss_tot=val(ws, r_tot, col + 2),
+            ms_reg=val(ws, r_reg, col + 3), ms_res=val(ws, r_res, col + 3), f=val(ws, r_reg, col + 4),
+            b0=val(ws, r_sec, col + 1), se0=val(ws, r_sec, col + 2), t0=val(ws, r_sec, col + 3),
+            b1=val(ws, slope_row, col + 1), se1=val(ws, slope_row, col + 2), t1=val(ws, slope_row, col + 3),
+            label=nl(val(ws, slope_row, col)),
         )
 
     def consistent(d):
@@ -128,17 +136,55 @@ def register(api):
     def close_to_expected(a, b):
         return num(a) and num(b) and abs(a - b) <= TOL_REL * max(abs(b), 1e-9)
 
-    def find_male_sheet(wb):
-        """提出が必要なのは男性のシートのみ(女性は授業で提示済みなので、あっても無視する)。"""
-        cands = []
+    def find_blocks(wb):
+        """ワークブック全体から回帰分析の出力ブロックをすべて探す。1シートに男女両方の
+        ブロックが含まれる場合や、同じシートに生データと回帰分析結果が同居している場合にも
+        対応するため、同じシート内で繰り返しアンカーを探す。"""
+        blocks = []
         for ws in wb.worksheets:
-            d = parse_sheet(ws)
-            if d:
-                cands.append((ws.title, d))
-        for title, d in cands:
-            if "男性" in title:
-                return d
-        non_female = [d for title, d in cands if "女性" not in title]
+            row = 1
+            while True:
+                anchor = find_anchor(ws, min_row=row)
+                if not anchor:
+                    break
+                r, c = anchor
+                d = parse_block(ws, r, c)
+                if d:
+                    blocks.append((ws, r, d))
+                row = r + 1
+        return blocks
+
+    def block_gender(ws, anchor_row, d):
+        """このブロックが男性・女性どちらの分析かを判定する。
+        1) アンカーの少し上に「概要(男性の年間給与:回帰分析結果)」のような性別の手がかりが
+           ないか探す(1シートに男女両方を出力したケースに対応)
+        2) シート名に含まれていないか
+        3) どちらの手がかりもなければ、係数の値がどちらの模範解答に近いかで判定する。"""
+        for r in range(max(1, anchor_row - 6), anchor_row):
+            for c in ws[r]:
+                v = nl(c.value)
+                if not v:
+                    continue
+                if "男性" in v and "女性" not in v:
+                    return "男性"
+                if "女性" in v and "男性" not in v:
+                    return "女性"
+        if "男性" in ws.title and "女性" not in ws.title:
+            return "男性"
+        if "女性" in ws.title and "男性" not in ws.title:
+            return "女性"
+        return min(EXPECTED, key=lambda nm: abs(d["b1"] - EXPECTED[nm]["slope"]) if num(d["b1"]) else 1e18)
+
+    def find_male_block(wb):
+        """提出が必要なのは男性のブロックのみ(女性は授業で提示済みなので、あっても無視する)。"""
+        blocks = find_blocks(wb)
+        if not blocks:
+            return None
+        tagged = [(block_gender(ws, r, d), d) for ws, r, d in blocks]
+        males = [d for g, d in tagged if g == "男性"]
+        if males:
+            return males[0]
+        non_female = [d for g, d in tagged if g != "女性"]
         if len(non_female) == 1:
             return non_female[0]
         if non_female:
@@ -148,7 +194,7 @@ def register(api):
     @api.checker(5)
     def check5(path, ref):
         wb = load_workbook(path)
-        d = find_male_sheet(wb)
+        d = find_male_block(wb)
         iss = []
         if not d:
             reg_state = "NG"; iss.append("C5_NO_SHEET")
@@ -192,7 +238,7 @@ def register(api):
             # 「傾きの差が年齢とともに格差を拡大させる」という論理立ては授業で説明していないため、
             # 男女の係数(伸び方)の大きさを比較している記述があれば足りるとする
             # (「拡大/広がる」という明示的な結論までは求めない)。
-            if not re.search(r"(男性|女性)[^。]{0,20}(女性|男性)[^。]{0,10}(倍|多い|大きい|少ない)", text_n):
+            if not re.search(r"(男性|女性)[^。]{0,20}(女性|男性)[^。]{0,10}(倍|多|大き|少な)", text_n):
                 lack.append("C5_ESSAY_GAP")
             essay_state = "HALF" if lack else "OK"
             ess += lack
