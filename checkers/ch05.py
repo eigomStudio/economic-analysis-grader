@@ -45,7 +45,7 @@ def register(api):
     })
     COMMENTS.update({
         "C5_NO_SHEET": "男性の回帰分析の結果シートが見つかりませんでした。「データ分析」→「回帰分析」を行い、新しいシートに出力しましょう。",
-        "C5_WRONG_VALUE": "男性の回帰結果が模範解答と異なります。配布された正しいデータ(年度・範囲)を使って回帰分析をやり直しましょう。間違ったデータで分析している可能性があります。",
+        "C5_WRONG_VALUE": "男性の回帰結果の分析結果が正しくありません。配布されたデータが間違っているか、変数(範囲)の選択方法が間違っているか、どちらかの可能性があります。",
         "C5_INCONSISTENT": "男性の回帰結果の数値を直接書き換えていませんか。「データ分析」→「回帰分析」の出力をそのまま使いましょう。",
         "C5_NO_LABEL": "男性の表で、説明変数の行が「年齢」ではなく「X 値 1」のようになっています。入力範囲に見出し(「年齢」)を含めたら、「ラベル」にもチェックを入れて実行しましょう(数値自体は正しく計算されています)。",
         "C5_NO_ESSAY": "考察が書かれていません。回帰分析の結果から読み取れることを、テキストボックスにまとめましょう。",
@@ -59,17 +59,19 @@ def register(api):
     def num(v):
         return isinstance(v, (int, float)) and not isinstance(v, bool)
 
-    def find_anchor(ws, min_row=1):
-        """「回帰統計」に相当するアンカーセルを(行, 列)で探す。「回帰分析の統計量」のような
-        表記ゆれにも対応するため、「回帰」と「統計」を両方含むセルを探す(列は固定しない。
+    def find_all_anchors(ws):
+        """「回帰統計」に相当するアンカーセルを(行, 列)ですべて探す。「回帰分析の統計量」の
+        ような表記ゆれにも対応するため、「回帰」と「統計」を両方含むセルを探す(列は固定しない。
         データ表と同じシートに結果を出力した場合、データ表の列数ぶん右にずれて出力される
-        ことがあるため)。見つからなければNone。"""
-        for row in ws.iter_rows(min_row=min_row):
+        ことがあるため)。1シートに男女両方のブロックを同じ行の異なる列へ出力しているケースにも
+        対応できるよう、シート全体を一度に走査してすべての該当セルを返す。"""
+        anchors = []
+        for row in ws.iter_rows():
             for c in row:
                 v = nl(c.value)
                 if v and "回帰" in v and "統計" in v:
-                    return (c.row, c.column)
-        return None
+                    anchors.append((c.row, c.column))
+        return anchors
 
     def find(ws, label, col, min_row=1, max_row=None):
         """指定した列で、正規化して一致するセルの行番号を探す(なければNone)。"""
@@ -139,27 +141,24 @@ def register(api):
     def find_blocks(wb):
         """ワークブック全体から回帰分析の出力ブロックをすべて探す。1シートに男女両方の
         ブロックが含まれる場合や、同じシートに生データと回帰分析結果が同居している場合にも
-        対応するため、同じシート内で繰り返しアンカーを探す。"""
+        対応するため、シートごとにすべてのアンカーを探してから、それぞれを解析する。"""
         blocks = []
         for ws in wb.worksheets:
-            row = 1
-            while True:
-                anchor = find_anchor(ws, min_row=row)
-                if not anchor:
-                    break
-                r, c = anchor
+            for r, c in find_all_anchors(ws):
                 d = parse_block(ws, r, c)
                 if d:
                     blocks.append((ws, r, d))
-                row = r + 1
         return blocks
 
-    def block_gender(ws, anchor_row, d):
-        """このブロックが男性・女性どちらの分析かを判定する。
+    def block_gender(ws, anchor_row):
+        """このブロックが男性・女性どちらの分析か、明確な手がかりがあれば判定する
+        (手がかりがなければNone。係数の近さによる推測はここでは行わない。
+        学生が参照したデータや範囲自体が間違っているケースを検出したいので、
+        その間違ったデータから計算された係数を「模範解答に近いか」で判定に使うと、
+        本来検出したいはずのケースをかえって取りこぼしてしまうため)。
         1) アンカーの少し上に「概要(男性の年間給与:回帰分析結果)」のような性別の手がかりが
            ないか探す(1シートに男女両方を出力したケースに対応)
-        2) シート名に含まれていないか
-        3) どちらの手がかりもなければ、係数の値がどちらの模範解答に近いかで判定する。"""
+        2) シート名に含まれていないか"""
         for r in range(max(1, anchor_row - 6), anchor_row):
             for c in ws[r]:
                 v = nl(c.value)
@@ -173,14 +172,27 @@ def register(api):
             return "男性"
         if "女性" in ws.title and "男性" not in ws.title:
             return "女性"
-        return min(EXPECTED, key=lambda nm: abs(d["b1"] - EXPECTED[nm]["slope"]) if num(d["b1"]) else 1e18)
+        return None
 
     def find_male_block(wb):
         """提出が必要なのは男性のブロックのみ(女性は授業で提示済みなので、あっても無視する)。"""
         blocks = find_blocks(wb)
         if not blocks:
             return None
-        tagged = [(block_gender(ws, r, d), d) for ws, r, d in blocks]
+        tagged = [[block_gender(ws, r), d] for ws, r, d in blocks]
+
+        # 性別の手がかり(近傍の見出し・シート名)が見つからなかったブロックがちょうど2つ
+        # なら、係数(年齢による増加額)が大きい方を男性とみなす。配布データでは年齢による
+        # 賃金の伸びは男性の方が大きいため、この大小関係は学生が使ったデータや範囲が
+        # 間違っている場合でも(両方の分析に同じ間違いが及ぶので)比較的保たれやすい。
+        # 模範解答の数値との近さ"だけ"で判定すると、まさにデータ自体を間違えている
+        # 学生の提出を誤って除外してしまう(本来検出したいはずのケースを取りこぼす)。
+        undecided = [t for t in tagged if t[0] is None]
+        if len(undecided) == 2 and all(num(t[1]["b1"]) for t in undecided):
+            undecided.sort(key=lambda t: t[1]["b1"], reverse=True)
+            undecided[0][0] = "男性"
+            undecided[1][0] = "女性"
+
         males = [d for g, d in tagged if g == "男性"]
         if males:
             return males[0]
