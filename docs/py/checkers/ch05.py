@@ -15,8 +15,10 @@
 - 考察: 模範解答の考察が押さえている要点(決定係数・有意性への言及、年齢の係数の解釈、女性(授業で提示済み)との
   比較、男女の給与差の拡大)にいくつ触れているか。
 
-評価: 2項目とも「できている」でS、どちらか一方が「不十分」でA、両方「不十分」または一方が「できていない」でB、
-両方「できていない」でD(再提出)。
+評価: 2項目とも「できている」でS、どちらか一方が「不十分」でA、両方「不十分」でB。
+回帰結果の数値そのものが間違っている場合(データ・範囲の選択ミス、または書き換えの疑い)は、
+考察の出来にかかわらずC(考察もできていなければD)。
+結果シートが見つからない場合は自動採点できないため評価せず(評価外)、教員の確認に回す。
 """
 import re
 import unicodedata
@@ -209,7 +211,7 @@ def register(api):
         d = find_male_block(wb)
         iss = []
         if not d:
-            reg_state = "NG"; iss.append("C5_NO_SHEET")
+            reg_state = "NOTFOUND"; iss.append("C5_NO_SHEET")
         else:
             exp = EXPECTED["男性"]
             ok_consistent = consistent(d)
@@ -256,16 +258,23 @@ def register(api):
             ess += lack
         iss += ess
 
-        st = [reg_state, essay_state]
-        if st.count("NG") >= 2:
-            grade = "D"
-        elif st.count("NG") == 1:
-            grade = "B"
-        elif st.count("HALF") == 2:
-            grade = "B"
-        elif st.count("HALF") == 1:
-            grade = "A"
+        # 回帰結果の数値そのものが間違っている場合(データ・範囲の選択ミス、または書き換えの
+        # 疑い)は、「考察」の出来にかかわらず回帰分析自体が成立していないことになるため、
+        # 通常のNG(B評価)より重いC評価とする(考察もできていなければさらにD)。
+        # シートが見つからない場合は自動採点できないため、評価せず(評価外)教員の確認に回す。
+        if reg_state == "NOTFOUND":
+            grade = "評価外"
+        elif reg_state == "NG":
+            grade = "D" if essay_state == "NG" else "C"
         else:
-            grade = "S"
-        J = {"OK": "できている", "HALF": "不十分", "NG": "できていない"}
+            st = [reg_state, essay_state]
+            if st.count("NG") >= 1:
+                grade = "B"
+            elif st.count("HALF") == 2:
+                grade = "B"
+            elif st.count("HALF") == 1:
+                grade = "A"
+            else:
+                grade = "S"
+        J = {"OK": "できている", "HALF": "不十分", "NG": "できていない", "NOTFOUND": "シートが見つからない"}
         return grade, iss, {"回帰結果(男性)": J[reg_state], "考察": J[essay_state], "考察文字数": n_es}
