@@ -23,7 +23,7 @@ COMMENTS = {}                                   # できていない箇所のコ
 
 def make_comment(codes, grade):
     """できていない箇所のコードから、学生向けコメントの下書きを作る(先生が確認・修正する前提)。"""
-    if grade in ("", "評価外", "未対応"): return ""
+    if grade in ("", "未対応"): return ""
     lines = []
     for c in codes:                              # 「コード@詳細」の形なら、コメント中の {items} に詳細を入れる(例: どの項目の書式か)
         base, _, items = c.partition("@")
@@ -398,10 +398,12 @@ def load_plugins():
 
 # ───────── 実行部(出力はExcel) ─────────
 LABELS["FILENAME"] = "ファイル名から学生番号または氏名を読み取れない"
-LABELS["MADE_BY_SCRIPT"] = "ファイルがプログラム(openpyxl)で作られている(Excelで作業していない可能性。要確認・注意のみ)"
+LABELS["MADE_BY_SCRIPT"] = "ファイルがプログラム(openpyxl)で作られている(Excelで作業していない可能性があり、評価外として教員が確認する)"
 LABELS["CHAPTER_MISMATCH"] = "ファイル名・フォルダ名の章が、採点した章と違う(別の課題のファイルを提出した可能性。要確認)"
 LABELS["LATE"] = LABELS_LATE
 COMMENTS["LATE"] = "※提出期限を過ぎてから提出されたため、評価を1段階下げています({items})。"
+COMMENTS["MADE_BY_SCRIPT"] = "※このファイルはExcelではなく別のプログラム(openpyxl)で作成・編集された形跡があるため、内容にかかわらず評価外(教員が内容を確認したうえで評価します)としています。配布されたファイル上で、指示通りExcelの機能を使って解答したものを提出してください。心当たりがなければ、担当教員に相談してください。"
+COMMENTS["ERROR"] = "ファイルの読み込み中にエラーが発生し、自動採点ができませんでした。ファイルが壊れていないか確認のうえ、担当教員にご相談ください。"
 GRADES = ["S", "A", "B", "C", "D", "評価外", "未対応"]
 FONT, HFILL = "Meiryo", PatternFill("solid", fgColor="1F3864")
 
@@ -838,10 +840,10 @@ def main():
         try:
             g, iss, det = CHECKERS[ch](p, refs.get(ch))
         except Exception as e:
-            g, iss, det = "評価外", [], {"error": str(e)[:80]}
+            g, iss, det = "評価外", ["ERROR"], {"error": str(e)[:80]}
         if not fn_ok: iss = iss + ["FILENAME"]
         if other: iss = iss + [f"CHAPTER_MISMATCH@第{other}章"]
-        if made_by_script(p): iss = iss + ["MADE_BY_SCRIPT"]
+        if made_by_script(p): iss = iss + ["MADE_BY_SCRIPT"]; g = "評価外"
         g, iss, late = apply_file_late(p, g, iss)
         rows.append(base | {"採点結果": g, "遅延": "あり" if late else "", "できていない箇所": "、".join(label_of(c) for c in iss),
                             "できていない箇所コード": ";".join(iss)} | det)
